@@ -1,0 +1,33 @@
+# Python and local tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Local settings, logs and render data
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+*.log
+*.jsonl
+/queue.json
+/device-name.txt
+/network/
+*.blend
+*.blend[0-9]*
+/renders/
+/output/
+
+# Local packages
+/build/
+/dist/
+*.zip

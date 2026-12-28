@@ -1,0 +1,698 @@
+"""Worker communication is isolated from the renderer and Tk thread."""
+import base64, copy, os, queue, secrets, socket, threading, time
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog
+from ui_text import ttk,tr
+from control_ui import Filters
+from peer import Worker,Client,safe,scan
+import wifi,json
+
+def split_frames(start,end,workers):
+    if workers<1 or end-start+1<workers:raise ValueError(tr('影格數少於電腦數'))
+    size,extra=divmod(end-start+1,workers)
+    ranges=[]
+    for i in range(workers):
+        stop=start+size+(i<extra)
+        ranges.append((start,stop-1))
+        start=stop
+    return ranges
+
+class Network:
+    def __init__(self,app):
+        self.app=app
+        self.inbox=queue.Queue(32)
+        self.results=queue.Queue()
+        self.server=None
+        self.session=None
+        self.busy=False
+        self.last=0
+        self.rows={}
+        self.client=None
+        self.clients={}
+        self.images={}
+        self.fold=True
+        self.zoom=1.0
+        self.progress=''
+        app.after(150,self.poll)
+
+    def poll(self):
+        try:
+            for _ in range(6):
+                try:session,data,out=self.inbox.get_nowait()
+                except queue.Empty:break
+                try:
+                    if session!=self.session or not self.server:raise ValueError('Disconnected')
+                    if isinstance(data,tuple):
+                        self.invite.set('')
+                        scope=tr('控制與下載') if self.control else tr('僅傳送')
+                        ok=self.app.ui_message('askyesno','核准裝置',f"{data[0]}  ·  {scope}\n"+tr('只允許你認識的電腦。是否配對？'),parent=self.app)
+                        self.audit('approved' if ok else 'denied',data[0])
+                        out.put(ok)
+                    else:
+                        if data and data.get('action')!='preview':self.audit(data.get('action','queue'),data.get('id',''))
+                        out.put(self.handle(data))
+                except Exception as exc:out.put(exc)
+            while not self.results.empty():
+                callback,result,on_error=self.results.get_nowait()
+                self.busy=False
+                if isinstance(result,Exception):
+                    self.message.set(str(result))
+                    if on_error:on_error(result)
+                else:callback(result)
+            if self.busy and self.progress:self.message.set(self.progress)
+            if self.client and not self.busy and time.monotonic()-self.last>3:
+                self.refresh()
+        finally:
+            if not self.app.__dict__.get('_closing'):self.app.after(150,self.poll)
+
+    def submit(self,session,data):
+        out=queue.Queue(1)
+        self.inbox.put_nowait((session,data,out))
+        result=out.get(timeout=30)
+        if isinstance(result,Exception):raise result
+        return result
+
+    def audit(self,event,value):
+        from render_queue import DATA,stamp
+        path=self.server.cache/'activity.jsonl'
+        with path.open('a',encoding='utf8') as stream:
+            stream.write(json.dumps([stamp(),self.server.bound_peer and self.server.bound_peer[0],str(event)[:40],str(value)[:48]])+'\n')
+
+    def handle(self,data):
+        from render_queue import tasks_from_payload,task_file_payload,stamp
+        a=self.app
+        jobs=[t for t in a.tasks if t.get('peer_job') and t.get('peer_session')==self.session]
+        if data is None:
+            keys='id name start end count status skipped use_octane attempts started ended output note blend'.split()
+            current=a.current if a.current and a.current in jobs else None
+            rows=[]
+            for t in jobs:
+                item={k:t.get(k) for k in keys}
+                item['preview']=None
+                if not self.control:
+                    for key in ('output','blend','note'):item[key]=''
+                rows.append(item)
+            return dict(machine=getattr(self.server,'public_name',socket.gethostname()),armed=a.armed,summary=a.summary.get() if current else '',
+                        active=current['id'] if current else None, rows=rows, control=self.control)
+        job=data['id']
+        t=next((r for r in jobs if r['id']==job),None)
+        op=data.get('action')
+        if not op:
+            if t:return job
+            if any(r['id']==job for r in a.tasks):raise ValueError('Duplicate ID')
+            row=tasks_from_payload(task_file_payload([data]))[0]
+            row.update(id=job,peer_job=True,peer_session=self.session,skipped=not self.control,note='Network')
+            a.tasks.append(row)
+            if not a.save():
+                a.tasks.remove(row)
+                raise ValueError('Save failed')
+            a.optional('清單顯示',a.refresh)
+            return job
+        if op=='preview' and t and self.control:
+            image=a.thumbnails.get(t.get('thumbnail'))
+            if image:
+                return base64.b64encode(a.thumbnail_pixels(image,144,88)).decode()
+            return None
+        if not self.control:raise ValueError('Remote control disabled')
+        if op in ('start','pause','after') and any(r not in jobs and not r.get('skipped') and r.get('status') in ('等待中','等待重試','渲染中') for r in a.tasks):
+            raise ValueError('Start or pause local tasks on the receiving computer')
+        if op=='server':
+            if not self.app.ui_message('askyesno','Octane','允許遠端啟動本機 Octane Server？',parent=self.app):raise PermissionError('Declined')
+            if a.current:raise ValueError('Render in progress')
+            a.request_octane_launch(dict(request_id=secrets.token_hex(16)))
+            return 'OK'
+        if op=='start':
+            if a.current or a.armed:raise ValueError('Queue already running')
+            if any(r not in jobs and not r.get('skipped') and r['status'] in ('等待中','等待重試') for r in a.tasks):
+                raise ValueError('Local jobs pending. Start locally.')
+            if not a.has_renderer_path():raise ValueError('Configure Blender on worker')
+            if not any(not r.get('skipped') and r['status'] in ('等待中','等待重試') for r in jobs):raise ValueError('Requeue a task first')
+            import datetime as dt
+            a.due=dt.datetime.strptime(data['schedule'],'%Y-%m-%d %H:%M') if data.get('schedule') else dt.datetime.now()
+            a.user_paused=False
+            a.armed=True
+            a.runtime_save()
+            return 'OK'
+        if op in ('pause','after'):
+            if not a.current and not any(r.get('peer_job') and r['status'] in ('等待中','等待重試') and not r.get('skipped') for r in a.tasks):raise ValueError('No network task')
+            if a.current and (a.current not in jobs or job!=a.current['id']):raise ValueError('Active task changed')
+            if not a.current and job:raise ValueError('Active task changed')
+            if not a.current and any(r['status']=='等待重試' and r not in jobs for r in a.tasks):raise ValueError('Local retry pending')
+            if op=='pause':a.stop(confirm=False)
+            else:a.pause()
+            return 'OK'
+        if not t or job in a.editing_ids:raise ValueError('Task unavailable')
+        if op=='log_path':
+            from render_queue import DATA
+            file=Path(t.get('log',''))
+            if file.suffix!='.log' or file.resolve().parent!=(DATA/'logs').resolve():raise ValueError('No task log')
+            return str(file)
+        if op=='result_path':
+            output=self.server.cache/'jobs'/job/'output'
+            if t['status']!='完成' or output.resolve()!=Path(t['output']).resolve() or not output.resolve().is_relative_to(self.server.cache):
+                raise ValueError('Only finished network output is available')
+            return str(output)
+        if op=='info':return t.get('render_settings') or (a.__dict__.get('active_render_settings') if a.current is t else None)
+        if op=='cancel' and a.current is t:
+            a.stop(confirm=False,cancel_task=True)
+            return 'OK'
+        if a.current is t and op!='duplicate':raise ValueError('Task is rendering')
+        if op in ('resume','restart') and t.get('cancel_requested'):t.pop('cancel_requested')
+        if op in ('up','down'):
+            idx=jobs.index(t)
+            other=idx+(-1 if op=='up' else 1)
+            if 0<=other<len(jobs):
+                i,j=a.tasks.index(t),a.tasks.index(jobs[other])
+                a.tasks[i],a.tasks[j]=a.tasks[j],a.tasks[i]
+            a.runtime_save()
+            a.optional('清單顯示',a.refresh)
+            return 'OK'
+        if op in ('up','down','skip','octane','resume','restart','remove'):
+            action={'up':lambda:a.move(-1),'down':lambda:a.move(1),'skip':a.toggle_skip,'octane':a.toggle_local_octane,
+                    'resume':a.reset,'restart':a.restart_selected,'remove':a.remove}[op]
+            a._peer_target=t
+            try:action()
+            finally:a._peer_target=None
+        elif op=='cancel':
+            if t['status']=='完成':raise ValueError('Already complete')
+            t.update(status='已取消',ended=stamp())
+        elif op in ('edit','duplicate'):
+            row=tasks_from_payload(task_file_payload([dict(t,**{k:data[k] for k in ('name','start','end','use_octane')})]))[0]
+            row.update(peer_job=True,peer_session=self.session,note='Network')
+            if op=='duplicate':
+                row['output']=str(self.server.cache/'jobs'/row['id']/'output')
+                a.tasks.append(row)
+            else:
+                row.update(id=job,skipped=t.get('skipped',False))
+                t.clear()
+                t.update(row)
+        else:raise ValueError('Unsupported action')
+        a.runtime_save()
+        a.optional('清單顯示',a.refresh)
+        return 'OK'
+
+    def work(self,fn,done,on_error=None):
+        if self.busy:return
+        self.progress=''
+        self.busy=True
+        self.message.set('…')
+        def run():
+            try:result=fn()
+            except Exception as e:result=e
+            self.results.put((done,result,on_error))
+        threading.Thread(target=run,daemon=True).start()
+
+    def listen(self):
+        if self.server:
+            server=self.server
+            self.session=self.server=None
+            threading.Thread(target=server.close,daemon=True).start()
+            self.invite.set('')
+            self.bind.configure(state='normal')
+            self.allow_box.configure(state='normal')
+            self.listen_button.configure(text='開始接收')
+            self.message.set('OFF')
+            return
+        try:
+            from render_queue import DATA
+            self.app_data=DATA.resolve()
+            shared=self.shared.get().strip()
+            if shared and not Path(shared).is_dir():raise ValueError('Invalid shared folder')
+            if shared and (self.app_data.is_relative_to(Path(shared).resolve()) or Path(shared).resolve().is_relative_to(self.app_data)):
+                raise ValueError('Choose a dedicated project folder')
+            if not self.app.ui_message('askyesno','網路協作','只將密鑰交給可信任的使用者。對方可傳送專案並查看網路任務。開放控制後，對方可啟動佇列、操作網路任務及下載輸出。',parent=self.win):return
+            session=secrets.token_hex(12)
+            self.control=self.allow.get()
+            ip=self.bind.get().strip()
+            if not (wifi.local(ip) or ip=='127.0.0.1'):raise ValueError('Choose a private IPv4 address')
+            if not 1024<=int(self.port.get())<=65535:raise ValueError('Port 1024–65535')
+            self.save_alias()
+            self.server=Worker((ip,int(self.port.get())),DATA/'network',shared,lambda d:self.submit(session,d),approve=lambda addr:self.submit(session,(addr,)))
+            self.session=session
+            self.invite.set(self.server.invite)
+            self.server.public_name=self.alias.get()
+            try:wifi.respond(self.server,self.alias.get())
+            except OSError:self.app.ui_message('showwarning','Wi-Fi','搜尋無法啟動，請手動輸入 IP。',parent=self.win)
+            self.bind.configure(state='disabled')
+            self.allow_box.configure(state='disabled')
+            self.listen_button.configure(text='停止接收')
+            self.message.set('ON  '+self.bind.get()+':'+self.port.get()+('  + Control' if self.control else '  Receive only'))
+        except ImportError:self.message.set('python -m pip install cryptography')
+        except Exception as exc:self.message.set(str(exc))
+
+    def draw_cards(self,event=None):
+        from dashboard import box,label,lane,LANES
+        c,d=self.cards,self.app.dashboard
+        c.configure(bg=d.base)
+        c.delete('all')
+        w=c.winfo_width()
+        if w<300:return
+        for slot,k in enumerate((0,2,1,3)):
+            l=slot*(w+10)//4+1
+            r=(slot+1)*(w+10)//4-11
+            selected=hasattr(self,'filters') and self.filters.kind==k
+            box(c,l,1,r,76,d.base,d.colors[k] if selected else d.line)
+            c.create_oval(l+15,17,l+22,24,fill=d.colors[k],outline='')
+            label(c,l+31,21,tr(LANES[k]),d.muted)
+            label(c,l+15,51,str(sum(lane(t)==k for t in self.rows.values())),d.text,22,True)
+
+    def select_card(self,e):
+        k=(0,2,1,3)[min(3,max(0,e.x*4//self.cards.winfo_width()))]
+        self.filters.kind=None if self.filters.kind==k else k
+        self.filters.apply(True)
+
+    def clear_worker(self):
+        if self.machine.exists('worker'):self.machine.delete('worker')
+        for key in self.table.get_children():self.table.delete(key)
+        self.rows={}
+        self.remote(None)
+        self.filters.update([])
+
+    def remote(self,row):
+        old=self.app.__dict__.get('remote_card')
+        self.app.remote_card=None
+        if row:
+            self.app.remote_card=dict(row,id='remote:'+row['id'],remote=self.last_state['machine'],status='渲染中')
+        if old!=self.app.remote_card:self.app.dashboard.refresh()
+
+    def save_alias(self):
+        from render_queue import DATA
+        name=self.alias.get().strip()[:32] or socket.gethostname()
+        self.alias.set(name)
+        if self.server:self.server.public_name=name
+        (DATA/'device-name.txt').write_text(name,encoding='utf8')
+
+    def search_wifi(self):
+        def display(found):
+            self.devices.configure(values=[ip+'   '+name for ip,name in found.items()])
+            self.devices.set('')
+            if found:
+                self.devices.current(0)
+                self.address.set(next(iter(found)))
+            self.message.set(tr('找到裝置')+'  '+str(len(found))+'   ·   '+tr('也可手動輸入 IP'))
+        self.work(wifi.discover,display)
+
+    def connect(self):
+        if self.busy:return
+        try:
+            c=Client(self.address.get().strip(),self.key.get().strip())
+            if any(x.pin==c.pin for x in self.clients.values()):
+                raise ValueError('Already connected')
+            def paired(state):
+                self.clients[c.address]=c
+                self.key.set('')
+                self.activate(c,state)
+            self.work(lambda:c.call('status'),paired)
+        except Exception as exc:self.message.set(str(exc))
+
+    def activate(self,c,state=None):
+        self.client=c
+        self.last_state=None
+        self.active=None
+        self.clear_worker()
+        self.images.clear()
+        self.targets.configure(values=list(self.clients))
+        self.targets.set(c.address if c else '')
+        if state is not None:self.display(state)
+        elif c:self.refresh()
+        else:self.message.set('OFF')
+
+    def switch(self,event):
+        if self.busy:
+            self.targets.set(self.client.address if self.client else '')
+            return
+        self.activate(self.clients[self.targets.get()])
+
+    def disconnect(self):
+        if self.busy or not self.client:return
+        self.clients.pop(self.client.address,None)
+        self.activate(next(iter(self.clients.values()),None))
+
+    def refresh(self):
+        if not self.client or self.busy:return
+        self.last=time.monotonic()
+        c=self.client
+        def fetch():
+            state=c.call('status')
+            return state
+        def status_done(state):
+            if self.client is c:self.display(state)
+        def failed(exc):
+            if self.client is not c:return
+            if isinstance(exc,PermissionError):
+                self.disconnect()
+                return
+            self.clear_worker()
+            self.last=time.monotonic()+5
+        self.work(fetch,status_done,failed)
+
+    def display(self,state):
+        self.active=state['active']
+        self.last_state=state
+        current=next((r for r in state['rows'] if r['id']==state['active']),{})
+        self.remote(current)
+        info=(state['machine'],'在線','執行中' if current else '排程／等待中' if state['armed'] else '閒置',current.get('name','—'),(str(current['count'])+'/'+str(current['end']-current['start']+1)) if current else '—','允許' if state['control'] else '未開啟')
+        self.machine.badges={'worker':{'online':3,'state':1 if current else 3,'accept':3 if state['control'] else 0}}
+        if self.machine.exists('worker'):self.machine.item('worker',values=info)
+        else:self.machine.insert('','end',iid='worker',values=info)
+        self.rows={r['id']:r for r in state['rows']}
+        self.message.set(state['machine']+'  '+('▶ ' if state['armed'] else 'Ⅱ ')+tr(state['summary']))
+        entries=[]
+        for i,(key,r) in enumerate(self.rows.items()):
+            image=''
+            values=(r['name'],str(r['start'])+'–'+str(r['end']),self.app.task_status(r),self.app.octane_checkmark(r),r['count'],r['attempts'],r['output'])
+            entries.append((key,r['status']=='完成',dict(values=values,image=image,tags=('skipped',) if r['skipped'] else ())))
+        self.app.update_task_table(self.table,entries,'peer')
+        self.filters.update(list(self.rows.values()))
+
+    def zoom_table(self,event):
+        self.zoom=max(.6,min(2,round(self.zoom+(.1 if event.delta>0 else -.1),1)))
+        self.table.set_zoom(self.zoom)
+        self.table._rowheight=max(36,round(48*self.zoom))
+        return 'break'
+
+    def table_click(self,event):
+        key=self.table.identify_row(event.y)
+        if key==':completed':
+            self.app.completed_folded['peer']=self.table.item(key,'open')
+            self.table.item(key,open=not self.table.item(key,'open'))
+            return 'break'
+        if key and self.table.identify_column(event.x)=='#4':
+            x,y,w,h=self.table.bbox(key,'octane')
+            if self.app.in_octane_box(event,x,y,w,h,self.table.octane_box_size):self.action('octane')
+
+    def export(self):
+        from render_queue import task_file_payload,save_json
+        selected=self.table.selection()
+        rows=[self.rows[k] for k in selected if k in self.rows] or list(self.rows.values())
+        if not rows:return
+        path=filedialog.asksaveasfilename(parent=self.win,defaultextension='.json')
+        if path:save_json(Path(path),task_file_payload(rows))
+
+    def send(self,copy_files,split=False):
+        a=self.app
+        if self.busy or not self.client:return
+        source=a.selected()
+        task=copy.deepcopy(source)
+        if not task:
+            self.message.set(tr('請先選擇任務'))
+            return
+        peers=list(self.clients.values())
+        def ready():
+            return (not a.current and not a.armed and source in a.tasks and source==task
+                    and not task.get('peer_job') and task['status']=='等待中'
+                    and not task.get('completed') and task['id'] not in a.editing_ids)
+        if split:
+            if not ready():
+                self.message.set(tr('請先停止佇列並選擇未開始的本機任務'))
+                return
+            try:ranges=split_frames(task['start'],task['end'],len(peers)+1)
+            except ValueError as exc:
+                self.message.set(str(exc))
+                return
+        root=filedialog.askdirectory(parent=self.win,initialdir=str(Path(task['blend']).parent),title=tr('選擇專案根目錄'))
+        if not root:return
+        from render_queue import DATA
+        if copy_files and (DATA.resolve().is_relative_to(Path(root).resolve()) or Path(root).resolve().is_relative_to(DATA.resolve()) or Path(root).resolve().parent==Path(root).resolve()):
+            self.message.set('Choose a dedicated project folder')
+            return
+        client=self.client
+        job=secrets.token_hex(16)
+        def transfer(manifest=None):
+            if client is self.client:
+                self.work(lambda:client.send(task,root,copy_files,job,lambda p:setattr(self,'progress',p),manifest),lambda _:self.refresh())
+        def distribute(manifest):
+            from render_queue import tasks_from_payload,task_file_payload
+            if not ready() or peers!=list(self.clients.values()) or self.busy:
+                self.message.set('Queue or connections changed. Review again.')
+                return
+            parts=[dict(task,start=i,end=j,inherit_start=False,inherit_end=False) for i,j in ranges]
+            local=tasks_from_payload(task_file_payload(parts[:1]))[0]
+            local['note']=tr('本機分段')
+            old=source.get('skipped',False)
+            source['skipped']=True
+            a.tasks.insert(a.tasks.index(source)+1,local)
+            if not a.save():
+                a.tasks.remove(local)
+                source['skipped']=old
+                self.message.set('Save failed')
+                return
+            a.refresh()
+            def dispatch():
+                report=[]
+                for peer,part in zip(peers,parts[1:]):
+                    try:
+                        peer.send(part,root,True,secrets.token_hex(16),lambda p:setattr(self,'progress',p),manifest)
+                        result='OK'
+                    except Exception as exc:result='Check queue: '+str(exc)
+                    report.append(f"{peer.address}   {part['start']}–{part['end']}   {result}")
+                return '\n'.join(report)
+            self.work(dispatch,lambda report:a.ui_message('showinfo','分配影格',report,parent=self.win))
+        def review(manifest):
+            if split:
+                names=[tr('本機分段')]+[peer.address for peer in peers]
+                plan='\n'.join(f'{name}   {i}–{j}' for name,(i,j) in zip(names,ranges))
+            else:plan=client.address
+            w=a.themed_dialog()
+            w.title('傳送專案')
+            w.transient(self.win)
+            ttk.Label(w,text=tr('確認傳送清單')+f'    {len(manifest)}     {sum(v[1] for v in manifest.values())/1048576:.2f} MB').pack(anchor='w',padx=18,pady=12)
+            ttk.Label(w,text='已排除隱藏檔及常見金鑰。請檢查清單，勿傳送私人資料。').pack(padx=18)
+            if split:plan+='\n'+tr('原任務將略過，請分別啟動各台佇列。')
+            ttk.Label(w,text=plan,localize=False).pack(anchor='w',padx=18,pady=6)
+            box=tk.Listbox(w,width=83,height=16,relief='flat',bg=a.dashboard.base,fg=a.dashboard.text)
+            box.pack(fill='both',expand=True,padx=16,pady=10)
+            for name in sorted(manifest):box.insert('end',name)
+            ttk.Button(w,text='確認傳送',command=lambda:(w.destroy(),distribute(manifest) if split else transfer(manifest)),style='Primary.TButton').pack(side='right',padx=12,pady=10)
+            ttk.Button(w,text='取消',command=w.destroy).pack(side='right')
+            a.show_centered(w,self.win)
+            w.grab_set()
+        if copy_files:self.work(lambda:scan(Path(root),True),review)
+        else:transfer()
+
+    def action(self,op):
+        if self.busy or not self.client:return
+        sel=self.table.selection()
+        row=self.rows.get(sel[0]) if sel else None
+        args=dict(action=op,id=row['id'] if row else '')
+        if op=='server':
+            pass
+        elif op in ('pause','after'):args['id']=self.active or ''
+        elif op=='start':args['schedule']=self.schedule.get().strip()
+        elif not row:return
+        if op in ('restart','remove','cancel','pause','start') and not self.app.ui_message('askyesno','網路協作','確認執行遠端操作？',parent=self.win):return
+        if op in ('duplicate','edit'):
+            self.editor(row,args)
+            return
+        if op=='copy':
+            draft=dict(row)
+            for k in ('blend','output'):
+                if not Path(draft[k]).exists():draft[k]=''
+            self.app.dialog(initial=draft)
+            return
+        if op=='log':
+            c=self.client
+            def show_log(text):
+                win=self.app.themed_dialog()
+                win.title('工作日誌')
+                widget=tk.Text(win,width=96,height=26,wrap='word')
+                widget.pack(fill='both',expand=True)
+                widget.insert('end',text)
+                widget.configure(state='disabled')
+                widget.see('end')
+                self.app.show_centered(win,self.win)
+            self.work(lambda:c.call('log',id=row['id']),show_log)
+            return
+        if op=='download':
+            dest=filedialog.askdirectory(parent=self.win)
+            if dest:
+                c=self.client
+                self.work(lambda:c.download(row['id'],Path(dest)),lambda path:self.app.open_path(path))
+            return
+        self.command(args)
+
+    def command(self,args):
+        client=self.client
+        if not client:return
+        def done(value):
+            if args['action']=='info':
+                from render_queue import format_render_settings
+                self.app.ui_message('showinfo','渲染設定檢查',format_render_settings(value) if value else '未取得',parent=self.win)
+            self.refresh()
+        self.work(lambda:client.call('control',**args),done)
+
+    def editor(self,row,args):
+        w=self.app.themed_dialog()
+        w.transient(self.win)
+        w.title('編輯任務' if args['action']=='edit' else '複製')
+        fields={}
+        for i,(k,label) in enumerate([('name','任務名稱'),('start','起始幀'),('end','結束幀（包含）')]):
+            ttk.Label(w,text=label).grid(row=i,column=0,padx=10,pady=8)
+            fields[k]=tk.StringVar(w,value=row[k])
+            ttk.Entry(w,textvariable=fields[k],width=35).grid(row=i,column=1,padx=12)
+        octane=tk.BooleanVar(w,value=bool(row['use_octane']))
+        ttk.Checkbutton(w,text='使用 Octane',variable=octane).grid(row=3,column=1)
+        client=self.client
+        def commit():
+            if client is not self.client:return
+            try:args.update(name=fields['name'].get(),start=int(fields['start'].get()),end=int(fields['end'].get()),use_octane=octane.get())
+            except ValueError:return
+            w.destroy()
+            self.command(args)
+        ttk.Button(w,text='儲存',command=commit).grid(row=4,column=1,pady=10)
+        self.app.show_centered(w,self.win)
+        w.grab_set()
+
+    def open_settings(self):
+        panel=self.panel
+        panel.withdraw()
+        panel.transient(self.win)
+        self.app.show_centered(panel,self.win)
+        panel.lift()
+        panel.focus_set()
+
+    def show(self):
+        if hasattr(self,'win'):
+            self.win.deiconify()
+            self.win.lift()
+            return
+        w=self.win=self.app.themed_dialog()
+        w.title('網路協作')
+        w.protocol('WM_DELETE_WINDOW',lambda:(self.panel.withdraw(),w.withdraw()))
+        w.geometry('1160x760')
+        w.minsize(1020,650)
+        panel=self.panel=self.app.themed_dialog()
+        panel.title('連線設定')
+        panel.transient(w)
+        panel.protocol('WM_DELETE_WINDOW',panel.withdraw)
+        from ui_text import DisplayVar
+        self.message=DisplayVar(w)
+        self.invite=tk.StringVar(w)
+        self.allow=tk.BooleanVar(w)
+        def line(parent):
+            f=ttk.Frame(parent)
+            f.pack(fill='x',pady=4,padx=8)
+            return f
+        def button(f,label,fn):
+            b=ttk.Button(f,text=label,command=fn,width=0,style='Primary.TButton' if label in ('連線','傳送專案','連線設定') else 'Tool.TButton')
+            b.pack(side='left',padx=3)
+            return b
+        def field(f,label,value,width):
+            ttk.Label(f,text=label).pack(side='left',padx=4)
+            v=tk.StringVar(w,value=value)
+            ttk.Entry(f,textvariable=v,width=width).pack(side='left')
+            return v
+        head=line(w)
+        ttk.Label(head,text='網路中控',font=(self.app.faces[1],-21)).pack(side='left',padx=6)
+        self.targets=ttk.Combobox(head,state='readonly',width=24)
+        self.targets.pack(side='left',padx=8)
+        self.targets.bind('<<ComboboxSelected>>',self.switch)
+        button(head,'分配影格',lambda:self.send(True,split=True))
+        ttk.Button(head,text='連線設定',command=self.open_settings,style='Primary.TButton').pack(side='right')
+        ttk.Button(head,text='立即更新',command=lambda:self.refresh() if self.client and not self.busy else None,style='Flat.TButton').pack(side='right',padx=6)
+        ttk.Label(panel,text='網路協作',font=(self.app.faces[1],-18)).pack(anchor='w',padx=14,pady=12)
+        f=line(panel)
+        from render_queue import DATA
+        path=DATA/'device-name.txt'
+        self.alias=field(f,'電腦名稱',path.read_text(encoding='utf8') if path.is_file() else socket.gethostname(),26)
+        button(f,'儲存',self.save_alias)
+        ttk.Label(f,text='配對密鑰限一台裝置，10 分鐘內有效').pack(side='left',padx=5)
+        f=line(panel)
+        ips=wifi.adapters() or ['127.0.0.1']
+        ttk.Label(f,text='接收 IP').pack(side='left')
+        self.bind=ttk.Combobox(f,values=ips,width=16)
+        self.bind.current(0)
+        self.bind.pack(side='left')
+        self.port=field(f,'Port','47921',6)
+        self.allow_box=ttk.Checkbutton(f,text='允許遠端控制',variable=self.allow)
+        self.allow_box.pack(side='left',padx=6)
+        self.listen_button=button(f,'開始接收',self.listen)
+        def copy_key():
+            if not self.invite.get():return
+            w.clipboard_clear()
+            token=self.invite.get()
+            w.clipboard_append(token)
+            def clear_secret():
+                try:
+                    if w.clipboard_get()==token:w.clipboard_clear()
+                except tk.TclError:pass
+            w.after(60000,clear_secret)
+        button(f,'複製配對密鑰',copy_key)
+        f=line(panel)
+        self.shared=field(f,'共用專案根目錄','',54)
+        button(f,'選擇…',lambda:self.shared.set(filedialog.askdirectory(parent=w) or self.shared.get()))
+        ttk.Separator(panel).pack(fill='x',pady=7)
+        f=line(panel)
+        button(f,'搜尋 Wi-Fi 裝置',self.search_wifi)
+        self.devices=ttk.Combobox(f,state='readonly',width=45)
+        self.devices.pack(side='left',padx=8)
+        self.devices.bind('<<ComboboxSelected>>',lambda e:self.address.set(self.devices.get().split()[0]))
+        f=line(panel)
+        self.address=field(f,'目標 IP:Port','127.0.0.1:47921',24)
+        self.key=tk.StringVar(w)
+        ttk.Label(f,text='配對密鑰').pack(side='left')
+        ttk.Entry(f,textvariable=self.key,show='*',width=24).pack(side='left')
+        button(f,'連線',self.connect)
+        button(f,'中斷連線',self.disconnect)
+        ttk.Label(panel,textvariable=self.message,wraplength=720).pack(padx=12,pady=12)
+        from smooth_table import SmoothTaskTable
+        self.cards=tk.Canvas(w,height=78,highlightthickness=0,cursor='hand2')
+        self.cards.pack(fill='x',padx=10,pady=4)
+        self.cards.bind('<Configure>',self.draw_cards)
+        self.cards.bind('<Button-1>',self.select_card)
+        self.machine=SmoothTaskTable(w,columns=('name','online','state','current','progress','accept'))
+        self.machine._rowheight=42
+        self.machine.column('#0',width=0,minwidth=0)
+        self.machine.empty='尚無連線電腦'
+        self.machine.body.configure(height=44)
+        self.machine.pack(fill='x',padx=10,pady=6)
+        for key,title,width in zip(self.machine.columns,['電腦','連線','佇列狀態','目前任務','進度','遠端控制'],[196,120,145,225,130,130]):
+            self.machine.heading(key,text=title)
+            self.machine.column(key,width=width)
+        self.machine.apply_theme(**self.app.tree.colors)
+        self.machine.palette=self.app.dashboard.colors,self.app.dashboard.tints
+        f=line(w)
+        button(f,'傳送專案',lambda:self.send(True))
+        button(f,'共用路徑指派',lambda:self.send(False))
+        self.schedule=field(f,'開始時間','',18)
+        for label,op in [('開始佇列','start'),('暫停目前任務','pause'),('完成本項後暫停','after')]:
+            button(f,label,lambda o=op:self.action(o))
+        for group in [[('編輯','edit'),('複製','duplicate'),('↑','up'),('↓','down'),('略過／恢復','skip'),('Octane','octane'),('重新排入','resume'),('從頭重排','restart'),('取消','cancel'),('移除','remove')],[('渲染設定檢查','info'),('複製至本機','copy'),('下載輸出','download'),('工作日誌','log'),('開啟 Octane Server','server')]]:
+            f=line(w)
+            for label,op in group:button(f,label,lambda o=op:self.action(o))
+        button(f,'匯出選取任務',self.export)
+        self.filters=Filters(w,self.app)
+        self.filters.on_draw=self.draw_cards
+        f=ttk.Frame(w)
+        f.pack(fill='both',expand=True,padx=10)
+        cols=('name','range','state','octane','count','attempts','output')
+        self.table=SmoothTaskTable(f,columns=cols)
+        self.filters.table=self.table
+        self.table.empty='尚無遠端任務'
+        self.table.set_zoom(self.app.text_percent.get()/100)
+        self.table._rowheight=max(48,round(36*self.app.text_percent.get()/100))
+        self.table.column('#0',width=0,minwidth=0)
+
+        for col,label,width in zip(cols,['任務','幀範圍','狀態','Octane','完成幀','嘗試','輸出資料夾'],[180,100,140,80,90,70,520]):
+            self.table.column(col,width=width)
+            self.table.heading(col,text=label)
+        for axis,side,fill in [('x','bottom','x'),('y','right','y')]:
+            scroll=ttk.Scrollbar(f,orient='horizontal' if axis=='x' else 'vertical',command=getattr(self.table,axis+'view'))
+            scroll.pack(side=side,fill=fill)
+            self.table.configure(**{axis+'scrollcommand':scroll.set})
+        import task_popup
+        self.table.bind('<Button-3>',lambda e:task_popup.remote(self.app,self.table,e,self))
+        self.table.bind('<Control-MouseWheel>',self.zoom_table)
+        self.table.bind('<Button-1>',self.table_click,add='+')
+        def open_row(e):
+            row=self.table.identify_row(e.y)
+            if not row or row==':completed' or getattr(self.table,'pressed_row',None)!=row:return 'break'
+            if self.table.identify_column(e.x)=='#4':return self.table_click(e)
+            if self.table.selection()==(row,):self.action('edit')
+            return 'break'
+        self.table.bind('<Double-1>',open_row)
+        self.table.apply_theme(**self.app.tree.colors)
+        self.table.pack(fill='both',expand=True)
+        ttk.Label(w,textvariable=self.message,wraplength=980).pack(fill='x',padx=10,pady=8)
+        self.app.show_centered(w)

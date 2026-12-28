@@ -1,0 +1,5 @@
+# Preserve the exact bytes covered by MANIFEST.sha256 across checkouts.
+* -text
+*.exe binary
+*.ico binary
+*.png binary
