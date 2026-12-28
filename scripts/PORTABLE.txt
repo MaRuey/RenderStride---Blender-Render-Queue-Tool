@@ -1,0 +1,11 @@
+RenderStride for Windows x64
+Extract the entire ZIP and run RenderStride.exe. Keep runtime and image beside the EXE.
+Python is included. Install Blender separately and select blender.exe in Settings.
+For Steam installations choose blender.exe, not blender-launcher.exe.
+Network features are experimental. Only accept trusted projects on a private LAN.
+This portable build is unsigned. See WIFI.en.md for the quick guide.
+
+完整解壓後雙擊 RenderStride.exe，請保留 runtime 與 image 資料夾。
+已內建 Python。Blender 需另行安裝，請在設定選擇 blender.exe。
+Steam 版請勿選 blender-launcher.exe。網路協作為實驗性功能，僅限可信任的私人區網與專案。
+本版本未簽章。繁體中文教學請看 WIFI.zh-TW.md。

@@ -93,6 +93,10 @@ RenderStride 是 Windows 版 Blender 渲染排程工具。可以在本機排多�
 - 連線設定已區分接收方和主控方。直接貼上配對資訊即可連線，已移除 Wi-Fi 搜尋。
 - 只改名稱會保留完成狀態及進度。任務卡長名稱以 `...` 省略，滑鼠移到名稱上可看全文。
 
+## Windows portable build
+
+[Build a Windows ZIP or create a draft release](scripts/RELEASE.md) with GitHub Actions.
+
 ## Development
 
 From the repository root in PowerShell, run `$env:PYTHONPATH = "$PWD\src"` followed by `py -3 -X utf8 -m unittest discover -s tests`. GUI tests need a graphical desktop. Some integration tests require Blender on PATH or a specific operating system.

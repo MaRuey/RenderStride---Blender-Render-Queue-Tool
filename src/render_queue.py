@@ -2658,7 +2658,7 @@ class App(TaskViewMixin, tk.Tk):
             self.optional('系統匣結束', self.tray.close)
         self.destroy()
 
-if __name__ == '__main__':
+def main():
     try:
         instance = InstanceLock(DATA/'personal_instance.lock')
     except RuntimeError as exc:
@@ -2675,3 +2675,7 @@ if __name__ == '__main__':
             App(start_in_tray='--tray' in sys.argv[1:]).mainloop()
         finally:
             instance.close()
+
+
+if __name__ == '__main__':
+    main()
