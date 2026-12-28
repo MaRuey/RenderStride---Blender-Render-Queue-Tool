@@ -20,7 +20,7 @@ DIST = ROOT / "dist"
 
 
 def check():
-    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?", APP_VERSION):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", APP_VERSION):
         raise SystemExit("Invalid APP_VERSION")
     tag = os.environ.get("RELEASE_TAG")
     if tag and tag != "v" + APP_VERSION:

@@ -1,5 +1,9 @@
 # Windows 免安裝版與 GitHub Release
 
+## 版本規則
+
+正式版採用主版號、次版號、修訂號。每次發行前以 `src/queue_utils.py` 的 `APP_VERSION` 為準，同步更新說明、範例 Tag 和校驗清單。修正問題遞增修訂號，新增相容功能遞增次版號，不相容變更遞增主版號。網路功能維持實驗性標示。
+
 ## 第一次試跑
 
 1. 把本次變更連同 `.github/workflows/release.yml`、`scripts/` 一起提交並推送到 main。
@@ -12,11 +16,11 @@
 確認測試通過，且 main 已推送。從專案根目錄使用 PowerShell 執行下列指令。若版本已改，請同步替換 Tag。不要重複使用已發行的 Tag。
 
 ```powershell
-git tag v1.3.0-alpha.4
-git push origin v1.3.0-alpha.4
+git tag v1.3.0
+git push origin v1.3.0
 ```
 
-推送 v 開頭的 Tag 會檢查它是否等於 `v` 加上 `src/queue_utils.py` 的 APP_VERSION。支援正式版及 alpha、beta、rc 編號。測試、打包、解壓啟動與校驗通過後，才會建立附有 ZIP 和校驗檔的草稿。測試版會勾選 Pre-release。前往 Releases 檢查說明及附件，確認後自行按 Publish release。請勿先手動建立同名 Release。
+推送 v 開頭的 Tag 會檢查它是否等於 `v` 加上 `src/queue_utils.py` 的 APP_VERSION。只接受三段數字的正式版號。測試、打包、解壓啟動與校驗通過後，才會建立附有 ZIP 和校驗檔的草稿。確認 This is a pre-release 未勾選。前往 Releases 檢查說明及附件，確認後自行按 Publish release。請勿先手動建立同名 Release。
 
 工作流程使用 GitHub 內建的 GITHUB_TOKEN。只有建立草稿的工作要求 contents: write，不需要另存個人 Token。若失敗，先在 Actions 檢查失敗步驟。若同名 Release 已存在，請先核對原有草稿和附件，流程不會覆寫。
 

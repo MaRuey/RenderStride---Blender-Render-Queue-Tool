@@ -15,21 +15,17 @@
 
 [**Quick guide · English**](WIFI.en.md) · [**操作教學 · 繁體中文**](WIFI.zh-TW.md)
 
-**1.3.0-alpha.4** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
+**1.3.0** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
 
 ## Download / 下載
 
-**You can download from Release : https://github.com/MaRuey/RenderStride---Blender-Render-Queue-Tool/releases**
+[**Download RenderStride for Windows x64 · 下載 Windows 免安裝版**](https://github.com/MaRuey/RenderStride---Blender-Render-Queue-Tool/releases)
 
-| Step | English | 繁體中文 |
-| --- | --- | --- |
-| 1 | Click the link above or choose **Code → Download ZIP** on GitHub. | 點上方連結，或在 GitHub 點綠色 **Code → Download ZIP**。 |
-| 2 | Right-click the ZIP → **Extract All**. Open the folder containing `RenderStride.exe`. | 在 ZIP 上按右鍵 → **解壓縮全部**，進入有 `RenderStride.exe` 的資料夾。 |
-| 3 | Follow [Quick start](#quick-start) to install Python and dependencies, then double-click `RenderStride.exe`. | 先依下方 [Quick start](#quick-start) 安裝 Python 和依賴套件，再雙擊 `RenderStride.exe`。 |
+1. Under **Assets**, download `RenderStride-1.3.0-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
+2. Extract the entire ZIP and open `RenderStride.exe`. 完整解壓，保留 `runtime/` 和 `image/`，雙擊 `RenderStride.exe`。
+3. Select `blender.exe` in Settings. Python is included. 請另行安裝 Blender，並在設定中選擇 `blender.exe`，免安裝版已內建 Python。
 
-Keep `launch.pyw`, `src/` and `image/` beside the EXE. The ZIP follows the main branch and may change.
-
-請保留與 EXE 同層的 `launch.pyw`、`src/` 和 `image/`。單獨下載 EXE 無法啟動。此連結會下載 main 分支當前版本。
+**Source code** ZIPs require a separate Python installation. GitHub 自動產生的原始碼 ZIP 需要另裝 Python。
 
 ## What you can do
 
@@ -47,6 +43,8 @@ For example, splitting frames 1–100 across three computers gives the following
 | Receiver C | 68–100 | 33 |
 
 ## Quick start
+
+For the portable build, follow [Download](#download--下載) above. The steps below are for running from source.
 
 1. Install Blender and Python 3.10 or newer with Tcl/Tk and the Windows Python launcher. For Octane projects, configure and license the renderer on each participating computer.
 2. Download and extract the entire repository, or clone it. Keep the files together. Open PowerShell in the project root.
@@ -69,7 +67,7 @@ On B, choose **Receiver → Start worker → Copy pairing info**. Paste it on A 
 
 Each receiver accepts one controller at a time. A session allows up to 20 GiB of incoming data including cached files and project copies. Each output download is limited to 20 GiB and requires remote control permission. The local cache and activity log are under `%LOCALAPPDATA%\BlenderRenderQueuePersonal\network`.
 
-## Security and alpha limitations
+## Security and limitations
 
 - Use trusted private networks and trusted projects only. Keep the ports off the public internet. Blender runs with your account permissions. Remote rendering disables script auto-execution, but Blender is not sandboxed.
 - Local CMD runs immediately when you press Enter or Run. The remote interface exposes only approved application operations. Remote logs are read-only.
@@ -80,13 +78,13 @@ Each receiver accepts one controller at a time. A session allows up to 20 GiB of
 
 RenderStride 是 Windows 版 Blender 渲染排程工具。可以在本機排多個專案，也可以把不同專案指派給區網內的電腦，或讓多台電腦分段渲染同一部動畫。
 
-1. 安裝 Blender 和含 Tcl/Tk 的 Python 3.10 以上版本。完整解壓專案，依照上方 Quick start 的 PowerShell 指令安裝依賴套件。
-2. 雙擊 `RenderStride.exe` 或執行 `py -3 render_queue.py`。首次啟動預設英文，可從 Language 切換繁體中文。
+1. 安裝 Blender，從 Releases 下載 Windows x64 免安裝版並完整解壓。
+2. 雙擊 `RenderStride.exe`。首次啟動預設英文，可從 Language 切換繁體中文。
 3. 確認 Blender 路徑，加入專案，選擇新的輸出資料夾，先試算 1–3 幀。
 4. 多機操作請看[區域網路設定與分幀指南](WIFI.zh-TW.md)。目前採平均分幀，各台需分別啟動佇列，輸出也需自行整合。
 
 
-## Alpha 4 updates / 更新
+## 1.3.0 updates / 更新
 
 - **Receiver / Controller** sections now use a single pairing code. No Wi-Fi discovery is required.
 - Renaming a job preserves its progress. Hover over a truncated card title to read the full name.

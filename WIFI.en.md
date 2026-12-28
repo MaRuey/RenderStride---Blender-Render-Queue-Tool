@@ -1,6 +1,6 @@
 # RenderStride quick guide
 
-[繁體中文](WIFI.zh-TW.md) · [Installation](README.md#quick-start) · Network 1.3.0 Alpha 4
+[繁體中文](WIFI.zh-TW.md) · [Installation](README.md#quick-start) · Network 1.3.0
 
 ## Drag & Drop
 
