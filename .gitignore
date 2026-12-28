@@ -22,8 +22,8 @@ Thumbs.db
 /queue.json
 /device-name.txt
 /network/
-*.blend
-*.blend[0-9]*
+# *.blend
+# *.blend[0-9]*
 /renders/
 /output/
 
