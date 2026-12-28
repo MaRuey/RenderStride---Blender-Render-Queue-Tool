@@ -326,8 +326,8 @@ class FolderPicker:
             self.finish()
             return
         a=self.app
-        if a.current or a.range_inspecting or (a.armed and any(not t.get('skipped') and t['status'] in ('等待中','等待重試') for t in a.tasks)) or not a.renderer_priority():
-            self.message.configure(text='等待渲染空檔，尚未新增任何任務。')
+        if a.range_inspecting or not a.renderer_priority():
+            self.message.configure(text='等待讀取幀範圍…')
             self.win.after(350,self.next_file)
             return
         p=self.pending[self.index]

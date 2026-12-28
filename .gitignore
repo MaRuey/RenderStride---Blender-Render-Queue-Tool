@@ -27,8 +27,29 @@ Thumbs.db
 /renders/
 /output/
 
-# # Local demo renders
-# /DemoScenes/
+# Demo images at any depth; keep .blend projects visible to Git
+/DemoScenes/**/*.[pP][nN][gG]
+/DemoScenes/**/*.[jJ][pP][gG]
+/DemoScenes/**/*.[jJ][pP][eE][gG]
+/DemoScenes/**/*.[wW][eE][bB][pP]
+/DemoScenes/**/*.[eE][xX][rR]
+/DemoScenes/**/*.[hH][dD][rR]
+/DemoScenes/**/*.[tT][iI][fF]
+/DemoScenes/**/*.[tT][iI][fF][fF]
+/DemoScenes/**/*.[bB][mM][pP]
+/DemoScenes/**/*.[tT][gG][aA]
+/DemoScenes/**/*.[gG][iI][fF]
+/DemoScenes/**/*.[aA][vV][iI][fF]
+/DemoScenes/**/*.[jJ][xX][lL]
+/DemoScenes/**/*.[jJ][pP]2
+/DemoScenes/**/*.[jJ]2[cC]
+/DemoScenes/**/*.[dD][pP][xX]
+/DemoScenes/**/*.[cC][iI][nN]
+/DemoScenes/**/*.[pP][sS][dD]
+/DemoScenes/**/*.[sS][vV][gG]
+/DemoScenes/**/*.[iI][cC][oO]
+/DemoScenes/**/*.[pP][pP][mM]
+/DemoScenes/**/*.[pP][gG][mM]
 
 # Local packages
 /build/

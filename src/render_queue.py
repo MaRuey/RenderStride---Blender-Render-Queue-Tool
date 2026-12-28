@@ -206,6 +206,21 @@ def completed_outputs(task):
             continue
     return valid
 
+def verified_shutdown(task):
+    token=task.get('completion_token')
+    if not token or not task.get('completion_file'):return False
+    start=task.get('run_start',task['start'])
+    try:
+        with open(task['completion_file'],encoding='utf8') as stream:
+            data=json.loads(stream.read(4096))
+        return (isinstance(data,dict) and data.get('token')==token and data.get('verified') is True
+                and data.get('start')==start and data.get('end')==task['end']
+                and data.get('count')==task['end']-start+1
+                and len(completed_outputs(task))==task['end']-task['start']+1)
+    except (OSError,ValueError,TypeError):
+        return False
+
+
 def next_unfinished(task, records=None):
     records = completed_outputs(task) if records is None else records
     return next((f for f in range(task['start'], task['end'] + 1) if str(f) not in records), task['end'] + 1)
@@ -215,7 +230,7 @@ class InspectionDeferred(Exception):
 
 def read_blend_data(executable, blend, config, event_kind, cancel=None, slot=None, on_started=None):
     import contextlib
-    switches = ['--factory-startup'] if event_kind == 'range' else []
+    switches = ['--factory-startup', '-t', '1'] if event_kind == 'range' else []
     cmd = [executable, *switches, '--disable-autoexec', '-b', blend, '--python-exit-code', '10',
            '-P', str(worker_script()), '--', json.dumps(config, ensure_ascii=True)]
     if event_kind == 'render_settings' and sys.platform == 'win32':
@@ -420,7 +435,7 @@ class App(TaskViewMixin, tk.Tk):
                     self.completed_folded[scope] = folds[scope]
             self.user_paused = bool(data.get('user_paused', False))
             self.ignored_blender = data.get('ignored_blender','')
-            self.blender.set(data.get('blender', ''))
+            self.blender.set(discovery.renderer_path(data.get('blender', '') or ''))
             self.octane_server.set(data.get('octane_server', '') or (DEFAULT_OCTANE_SERVER if Path(DEFAULT_OCTANE_SERVER).is_file() else ''))
             self.schedule.set(data.get('schedule', ''))
             self.stall.set(str(data.get('stall', '10')))
@@ -774,6 +789,7 @@ class App(TaskViewMixin, tk.Tk):
         poll()
 
     def use_blender(self, path):
+        path = discovery.renderer_path(path)
         previous = self.blender.get()
         if self.current or self.armed or self.range_inspecting or not Path(path).is_file():
             self.ui_message('showwarning','設定','請確認檔案仍存在，並等佇列停止後再切換。',parent=self)
@@ -988,7 +1004,10 @@ class App(TaskViewMixin, tk.Tk):
 
     def pick_settings_exe(self, parent, variable):
         path = filedialog.askopenfilename(parent=parent, filetypes=[('Blender', '*.exe'), ('All files', '*')])
-        if path: variable.set(path)
+        if path:
+            path = discovery.renderer_path(path)
+            if path: variable.set(path)
+            else: self.ui_message('showwarning','Blender','請選擇 blender.exe，找不到啟動器旁的 blender.exe。',parent=parent)
 
     def pick_server_path(self, parent, variable=None):
         path = filedialog.askopenfilename(parent=parent, filetypes=[('Octane Server', '*.exe'), ('All files', '*')])
@@ -1001,6 +1020,12 @@ class App(TaskViewMixin, tk.Tk):
             if not 1 <= int(values['attempt_limit'].get()) <= 99: raise ValueError('最多嘗試次數必須是大於 0 的整數。')
         except ValueError as exc:
             self.ui_message('showerror', '設定有誤', str(exc), parent=window); return
+        chosen=values['blender'].get().strip()
+        resolved=discovery.renderer_path(chosen)
+        if chosen and not resolved:
+            self.ui_message('showwarning','Blender','請選擇 blender.exe，找不到啟動器旁的 blender.exe。',parent=window)
+            return
+        values['blender'].set(resolved)
         if values['blender'].get() != self.blender.get() and (
                 self.current or self.armed or self.range_inspecting or not Path(values['blender'].get()).is_file()):
             self.ui_message('showwarning','設定','請確認檔案仍存在，並等佇列停止後再切換。',parent=window)
@@ -1364,8 +1389,7 @@ class App(TaskViewMixin, tk.Tk):
     def pick_exe(self):
         p = filedialog.askopenfilename(parent=self, title='選擇平常使用的 Blender 執行檔')
         if p:
-            self.blender.set(p)
-            self.save()
+            self.use_blender(p)
 
     def selected(self):
         if self.__dict__.get('_peer_target'):return self._peer_target
@@ -1812,7 +1836,7 @@ class App(TaskViewMixin, tk.Tk):
                     if not Path(executable).is_file():
                         raise ValueError('留空幀範圍時，請先在主視窗選擇 Blender 執行檔。')
                     save_button.configure(state='disabled')
-                    read_status.set('幀範圍會在目前佇列閒置後讀取；現有渲染繼續。')
+                    read_status.set('等待讀取幀範圍…')
                     def inspect():
                         try:
                             pending.put(read_blend_range(executable,data['blend'],cancel=self.range_cancel,slot=self.process_gate,on_started=lambda p:setattr(self,'range_proc',p)))
@@ -1823,8 +1847,8 @@ class App(TaskViewMixin, tk.Tk):
                     def start_when_safe():
                         if not win.winfo_exists():return
                         self.ensure_aux_state()
-                        waiting=self.armed and any(t.get('status') in {'等待中','等待重試'} for t in queue_candidates(self.tasks))
-                        if self.current or waiting or not self.renderer_priority():
+                        # A factory-startup reader has its own process handle and never renders.
+                        if self.range_inspecting or not self.renderer_priority():
                             later(250,start_when_safe);return
                         with self.process_gate:
                             if self.preview_proc and self.preview_proc.poll() is None:
@@ -1926,14 +1950,30 @@ class App(TaskViewMixin, tk.Tk):
         if self.current and self.current['id'] == t['id']:
             self.status.set('這項任務正在渲染；重新排入其他任務不會影響它。')
             return
-        # Requeuing only sets the chosen row to waiting. Never pause the queue
-        # or open a modal dialog while a different task is rendering.
-        t.update(status='等待中', resume=not restart,
+        local_resume=not restart and not self.__dict__.get('_peer_target')
+        idle=local_resume and not self.current and not self.armed
+        if idle:
+            try:self.validate_queue()
+            except ValueError as exc:
+                self.ui_message('showerror','無法開始',str(exc),parent=self)
+                return
+        previous=dict(t)
+        for key in ('cancel_requested','octane_wait','octane_restart_needed','octane_verify_needed','stall_retry'):
+            t.pop(key,None)
+        t.update(status='等待中', skipped=False, resume=not restart,
                  attempts=0, retry_at=0,
                  note='輪到此任務時從原始起始幀重算。' if restart else '輪到此任務時自動續算未完成影格。')
         if restart:
             t.update(completed={}, count=0, run_start=t['start'])
-        self.save()
+        if not self.save():
+            t.clear()
+            t.update(previous)
+            return
+        if idle:
+            self.resume_first=t['id']
+            self.due=dt.datetime.now()
+            self.armed=True
+            self.user_paused=False
         self.refresh()
         self.status.set(f"{t['name']} 已設為等待中；" + ('將從頭重算。' if restart else '將自動續算。'))
 
@@ -1976,17 +2016,21 @@ class App(TaskViewMixin, tk.Tk):
         self.save()
         return True
 
+    def validate_queue(self):
+        if not self.has_renderer_path():
+            raise ValueError('請先選擇 Blender 執行檔。')
+        if not math.isfinite(float(self.stall.get())) or float(self.stall.get()) <= 0:
+            raise ValueError('提示分鐘數必須大於 0。')
+        if int(self.attempt_limit.get()) < 1:
+            raise ValueError('最多嘗試次數必須是大於 0 的整數。')
+
     def start(self):
         if self.current:
             return
+        self.resume_first=None
         self.octane_probe = None
         try:
-            if not self.has_renderer_path():
-                raise ValueError('請先選擇 Blender 執行檔。')
-            if not math.isfinite(float(self.stall.get())) or float(self.stall.get()) <= 0:
-                raise ValueError('提示分鐘數必須大於 0。')
-            if int(self.attempt_limit.get()) < 1:
-                raise ValueError('最多嘗試次數必須是大於 0 的整數。')
+            self.validate_queue()
             scheduled = ''  # A manual local start always runs immediately.
             self.due = dt.datetime.strptime(scheduled, '%Y-%m-%d %H:%M') if scheduled else dt.datetime.now()
             for task in queue_candidates(self.tasks):
@@ -2019,6 +2063,7 @@ class App(TaskViewMixin, tk.Tk):
         if not self.renderer_priority():
             self.optional('狀態顯示',self.summary.set,'正在讓縮圖／幀範圍輔助程序讓位，渲染優先。')
             return
+        self.resume_first=None
         task.pop('cancel_requested', None)
         records=completed_outputs(task) if task.get('resume') else {}
         task['run_start']=next_unfinished(task,records) if task.get('resume') else task['start']
@@ -2041,6 +2086,8 @@ class App(TaskViewMixin, tk.Tk):
         self.estimated_frame_seconds=None
         self.stall_recovery=False
         self.exit_observed_at=None
+        self.verified_at=None
+        self.closed_after_done=False
         self.render_eta=None
         self.active_render_settings=None
         task.pop("source_fps",None)
@@ -2198,6 +2245,9 @@ class App(TaskViewMixin, tk.Tk):
         expected=t['end']-t.get('run_start',t['start'])+1
         complete=self.done_signal and len(self.frames)==expected
         proof=t.get('completion_file')
+        if complete and self.__dict__.get('closed_after_done'):
+            code=0
+            t['note']='影格已驗證，已關閉未自行退出的 Blender。'
         if code==0 and not complete and proof:
             try:
                 with open(proof,encoding='utf-8') as stream:data=json.loads(stream.read(4096))
@@ -2282,6 +2332,21 @@ class App(TaskViewMixin, tk.Tk):
         activity_idle = max(0, now-self.__dict__.get('last_activity', self.last_log))
         if self.stop_requested or self.__dict__.get('stall_recovery'):
             return
+        verified_at=self.__dict__.get('verified_at')
+        if verified_at is not None and self.done_signal:
+            if now-verified_at<10 or self.__dict__.get('closed_after_done'):
+                return
+            self.verified_at=None
+            # A frame counter alone is insufficient. Require the current worker's
+            # independent completion receipt and every nonempty output on disk.
+            if verified_shutdown(task):
+                try:
+                    if proc.poll() is None:
+                        proc.kill()
+                        self.closed_after_done=True
+                        self.status.set('影格已驗證，已關閉未自行退出的 Blender。')
+                except OSError as exc:self.aux_warning('Blender',exc)
+                return
         if task.get('use_octane') is True:
             self.check_octane_during_render(task, min(limit, OCTANE_QUIET_SECONDS), activity_idle, now)
         if frame_idle <= limit:
@@ -2473,6 +2538,10 @@ class App(TaskViewMixin, tk.Tk):
                     if self.current.get("peer_job"):self.current["render_settings"]=event
                 elif event.get('kind') == 'done':
                     self.done_signal = event.get('verified') is not False
+                    expected=self.current['end']-self.current.get('run_start',self.current['start'])+1
+                    if (event.get('verified') is True and event.get('count')==expected
+                            and len(self.frames)==expected and self.__dict__.get('verified_at') is None):
+                        self.verified_at=time.monotonic()
                 elif event.get('kind') == 'monitor_warning':
                     self.aux_warning('工作程序進度回報',event.get('message',''))
                 elif event.get('kind') == 'error':
@@ -2521,7 +2590,8 @@ class App(TaskViewMixin, tk.Tk):
                 checking_octane = False
                 blocked = []
                 pending = [t for t in queue_candidates(self.tasks) if t['status'] in {'等待重試', '等待中'}]
-                for candidate in sorted(pending, key=lambda t: t['status'] != '等待重試'):
+                first=self.__dict__.get('resume_first')
+                for candidate in sorted(pending, key=lambda t: (t['id']!=first,t['status'] != '等待重試')):
                     if candidate['status'] == '等待中' and candidate['id'] in self.editing_ids:
                         continue
                     if candidate.get('use_octane') and (candidate.get('octane_restart_needed') or candidate.get('octane_verify_needed')):

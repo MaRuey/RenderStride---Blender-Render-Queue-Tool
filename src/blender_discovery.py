@@ -5,6 +5,15 @@ from pathlib import Path
 import re
 
 
+def renderer_path(path):
+    """Steam's launcher does not forward the worker's stdout."""
+    candidate=Path(path)
+    if candidate.name.lower()!='blender-launcher.exe':
+        return path
+    renderer=candidate.with_name('blender.exe')
+    return str(renderer) if renderer.is_file() else ''
+
+
 def version(path):
     """Read the Windows PE version resource, including the numeric patch."""
     if os.name != 'nt':

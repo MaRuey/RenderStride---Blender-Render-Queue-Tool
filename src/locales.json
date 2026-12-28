@@ -1,4 +1,7 @@
 {
+  "請選擇 blender.exe，找不到啟動器旁的 blender.exe。": "Select blender.exe. It was not found beside the launcher.",
+  "等待讀取幀範圍…": "Waiting to read the frame range…",
+  "影格已驗證，已關閉未自行退出的 Blender。": "Frames verified. Closed the Blender process that did not exit.",
   "實驗性": "Experimental",
   "網路協作（實驗性）": "Network (Experimental)",
   "網路中控（實驗性）": "Network console (Experimental)",
