@@ -27,6 +27,9 @@ Thumbs.db
 /renders/
 /output/
 
+# Local demo renders
+/DemoScenes/
+
 # Local packages
 /build/
 /dist/

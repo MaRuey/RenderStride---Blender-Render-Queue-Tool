@@ -565,12 +565,12 @@ class Network:
             self.win.lift()
             return
         w=self.win=self.app.themed_dialog()
-        w.title('網路協作')
+        w.title('網路協作（實驗性）')
         w.protocol('WM_DELETE_WINDOW',lambda:(self.panel.withdraw(),w.withdraw()))
         w.geometry('1160x760')
         w.minsize(1020,650)
         panel=self.panel=self.app.themed_dialog()
-        panel.title('連線設定')
+        panel.title('連線設定（實驗性）')
         panel.transient(w)
         panel.protocol('WM_DELETE_WINDOW',panel.withdraw)
         from ui_text import DisplayVar
@@ -591,7 +591,7 @@ class Network:
             ttk.Entry(f,textvariable=v,width=width).pack(side='left')
             return v
         head=line(w)
-        ttk.Label(head,text='網路中控',font=(self.app.faces[1],-21)).pack(side='left',padx=6)
+        ttk.Label(head,text='網路中控（實驗性）',font=(self.app.faces[1],-21)).pack(side='left',padx=6)
         self.targets=ttk.Combobox(head,state='readonly',width=24)
         self.targets.pack(side='left',padx=8)
         self.targets.bind('<<ComboboxSelected>>',self.switch)

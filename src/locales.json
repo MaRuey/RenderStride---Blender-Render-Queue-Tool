@@ -1,4 +1,8 @@
 {
+  "實驗性": "Experimental",
+  "網路協作（實驗性）": "Network (Experimental)",
+  "網路中控（實驗性）": "Network console (Experimental)",
+  "連線設定（實驗性）": "Connection settings (Experimental)",
   "B / C   接收方｜負責渲染": "B / C   Receiver | Render jobs",
   "先開始接收，再複製配對資訊給主控方。收到要求後請核准。": "Start the worker, copy the pairing info to the controller, then approve the request.",
   "複製配對資訊": "Copy pairing info",

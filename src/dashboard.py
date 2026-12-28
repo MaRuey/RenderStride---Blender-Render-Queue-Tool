@@ -399,6 +399,9 @@ class Dashboard:
         c.create_line(18,335,170,335,fill=self.line)
         if self.app.edition!='Solo':
             row(361,'\ue968','內網中控' if self.is_lan else '網路協作',self.app.show_network,remote)
+            if not self.is_lan:
+                box(c,106,351,184,371,self.tints[0],radius=6)
+                label(c,145,361,tr('實驗性'),self.colors[0],10,True,'center')
         row(395,'\ue9d5','工作日誌',self.app.show_work_log)
 
     def nav_action(self, y):

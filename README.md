@@ -1,8 +1,17 @@
 # RenderStride
 
-**A Blender render queue for Windows with optional LAN rendering.**
+**A Blender render queue for Windows with experimental LAN rendering.**
 
-Queue several Blender projects overnight, review finished frames, or share an animation across computers on your local network. RenderStride runs Blender in the background and keeps the queue available while it renders.
+**Drag & Drop** a `.blend` file onto **Waiting**, click **Save task**, then **Start queue**. Drop a folder to queue several projects at once.
+
+**拖曳就能排程。** 把 `.blend` 拖到「等待中」，按「儲存任務」再按「開始佇列」。一次拖入整個資料夾也可以。
+
+![RenderStride overview with queued, skipped, rendering and completed jobs](image/overview.png)
+
+*Demo queue with sample data · 示範畫面使用模擬排程。*
+
+> **Experimental network features · 網路協作為實驗性功能**
+> Use trusted projects on a private LAN. Test a few frames first. 請在可信任的區網內先用少量影格測試。
 
 [**Quick guide · English**](WIFI.en.md) · [**操作教學 · 繁體中文**](WIFI.zh-TW.md)
 
@@ -54,7 +63,7 @@ Pillow supports previews. The receiver needs cryptography. You can also double-c
 
 English is the default on first launch. Existing language preferences are preserved. Before upgrading, close the previous version and back up your projects, outputs, and `%LOCALAPPDATA%\BlenderRenderQueuePersonal`.
 
-## Render over a private LAN
+## Render over a private LAN (Experimental)
 
 On B, choose **Receiver → Start worker → Copy pairing info**. Paste it on A under **Controller**, click **Connect to receiver**, then approve on B. Follow the [English quick guide](WIFI.en.md) or [繁體中文操作教學](WIFI.zh-TW.md) for the exact fields, a three-computer example and troubleshooting.
 

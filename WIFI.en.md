@@ -2,13 +2,19 @@
 
 [繁體中文](WIFI.zh-TW.md) · [Installation](README.md#quick-start) · Network 1.3.0 Alpha 4
 
+## Drag & Drop
+
+In **Overview → Board**, drop a `.blend` file into **Waiting** → **Save task** → **Start queue**.
+
+For multiple jobs, drop a folder into **Waiting**, select the projects and click **Add to queue**. Drop into **Skipped** to keep jobs on hold.
+
 ## Render on one computer
 
 1. Click **+ Add task**. Choose a saved `.blend` file and a new output folder.
 2. Set frames 1 through 3 and click **Save task**.
 3. Leave the start time blank and click **Start queue**. Check the output folder for three images.
 
-## Connect two computers
+## Connect two computers (Experimental)
 
 **A is the computer you control. B is the computer that will help render. Start on B.** Use the same version on a trusted local network. Test a local render on each computer first. B needs `cryptography`.
 
