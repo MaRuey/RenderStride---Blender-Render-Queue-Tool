@@ -1,6 +1,6 @@
 # RenderStride 快速操作指南
 
-[English](WIFI.en.md) · [安裝說明](README.md#quick-start) · Network 1.3.0
+[English](WIFI.en.md) · [安裝說明](README.md#quick-start) · Network 1.4.0
 
 ## 拖曳就能排程｜Drag & Drop
 

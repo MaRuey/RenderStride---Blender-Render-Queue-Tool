@@ -168,7 +168,8 @@ class SmoothTaskTable(ttk.Frame):
     def _layout(self):
         self._flat = []; self._tops = [0]
         self.headers={}
-        self.members=set()
+        self.members={}
+        self.folder_bounds=[]
         controller=getattr(self,'categories',None)
         if controller:
             buckets={}
@@ -183,12 +184,13 @@ class SmoothTaskTable(ttk.Frame):
                 hd=':completed' if name is controller.auto_done else ('group',name)
                 frac=controller.fraction('list',name)
                 self.headers[hd]=(name,len(keys),frac)
+                top=self._tops[-1]
                 self._flat.append(hd)
                 self._tops.append(self._tops[-1]+37)
                 height=round(len(keys)*self._rowheight*frac)
                 for key in keys:
                     if height<=0:break
-                    self.members.add(key)
+                    self.members[key]=name
                     self._flat.append(key)
                     self._tops.append(self._tops[-1]+min(height,self._rowheight))
                     height-=self._rowheight
@@ -196,7 +198,8 @@ class SmoothTaskTable(ttk.Frame):
                     foot=('end',name)
                     self.headers[foot]=(name,len(keys),frac)
                     self._flat.append(foot)
-                    self._tops.append(self._tops[-1]+max(1,round(26*frac)))
+                    self._tops.append(self._tops[-1]+max(1,round(18*frac)))
+                self.folder_bounds.append((name,top,self._tops[-1]-round(7*frac)-1))
             return
         def walk(parent):
             for item in self.get_children(parent):
@@ -213,6 +216,12 @@ class SmoothTaskTable(ttk.Frame):
                     self._tops.append(self._tops[-1]+self._rowheight)
                 elif self._items[item]['children']:walk(item)
         else:walk('')
+
+    def folder_at(self,y):
+        self._layout()
+        i=bisect_right(self._tops,y+self._y)-1
+        if 0<=i<len(self._flat) and self._flat[i] in self.headers:
+            return self.headers[self._flat[i]][0]
 
     def identify_row(self, y):
         self._layout()
@@ -379,6 +388,12 @@ class SmoothTaskTable(ttk.Frame):
             x+=w
         if not self._flat:
             self.body.create_text(width/2, height/2, text=tr(getattr(self,'empty','尚無任務，按「＋ 新增任務」開始。')), font=self.font, fill=colors['muted'])
+        # Draw one outline per visible group, even when its heading has scrolled away.
+        for name,top,bottom in self.folder_bounds:
+            if bottom<self._y or top>=self._y+height or width<5:continue
+            from dashboard import box
+            accent,tint=self.categories.folder_style(name)
+            box(self.body,1,top-self._y,width-2,bottom-self._y,tint,accent,10,tags=('folder_fill','folder_end'))
         first=max(0,bisect_right(self._tops,self._y)-1)
         for i in range(first,len(self._flat)):
             y=self._tops[i]-self._y
@@ -388,38 +403,26 @@ class SmoothTaskTable(ttk.Frame):
             if key in self.headers:
                 name,count,frac=self.headers[key]
                 title=self.categories.folder_text(name)
-                accent=self.palette[0][1]
-                tint=self.palette[1][1]
-                if key[0]=='end':
-                    bottom=y+max(1,h-7)
-                    self.body.create_rectangle(0,y,width,bottom,fill=tint,outline='',tags='folder_end')
-                    self.body.create_line(9,y,9,bottom-1,width-1,bottom-1,fill=accent,width=2,tags='folder_end')
-                    if h>=23:
-                        self.body.create_text(23,y+9,text=self.categories.fit(title,self.categories.small_font,width-45),
-                                              anchor='w',font=self.categories.small_font,fill=accent,tags='folder_end')
-                else:
-                    self.body.create_rectangle(0,y,width,y+h,fill=tint,outline='')
+                accent,tint=self.categories.folder_style(name)
+                if key[0]!='end':
                     self._text(self.body,('▾   ' if frac>.5 else '▸   ')+title+'    ·    '+str(count),6,y+h/2,width-12,accent)
-                    if frac>0:self.body.create_line(9,y+h-7,9,y+h,fill=accent,width=2)
                 continue
-            if getattr(self,'categories',None) and h<self._rowheight:
-                self.body.create_rectangle(0,y,width,y+h,fill=colors['base'],outline=colors['line'])
+            if key in self.members and h<self._rowheight:
                 continue
             row=self._items[key]
             selected=key in self._selection
             if selected:
-                self.body.create_rectangle(0,y,width,y+h,fill=self.palette[1][1] if hasattr(self,'palette') else colors['selected'],outline='')
-                self.body.create_line(1,y,1,y+h,width=3,fill='#5078ff')
-            self.body.create_line(0,y+h,width,y+h,fill=colors['line'])
-            if key in self.members:
-                self.body.create_rectangle(0,y,12,y+h,fill=self.palette[1][1],outline='')
-                self.body.create_line(9,y,9,y+h,fill=self.palette[0][1],width=2,tags='folder_rail')
-                self.body.create_line(9,y+h/2,17,y+h/2,fill=self.palette[0][1],width=2,tags='folder_rail')
+                self.body.create_rectangle(3,y+1,width-4,y+h-1,fill=self.palette[1][1] if hasattr(self,'palette') else colors['selected'],outline='#5078ff')
+            if key not in self.members:self.body.create_line(2,y+h,width-3,y+h,fill=colors['line'])
             fg=colors['foreground'] if selected and hasattr(self,'palette') else colors['selected_text'] if selected else (colors['muted'] if 'skipped' in row['tags'] else colors['foreground'])
             x=-self._x
             for index,col in enumerate(self.column_ids):
                 w=self._columns[col]['width']
                 if x+w>0 and x<width:
+                    # Reserve space inside the first visible data cell, even with thumbnails hidden.
+                    if col=='name' and key in self.members and not self._columns['#0']['width']:
+                        x+=18
+                        w-=18
                     if col=='#0':
                         pad=18 if key in self.members and w>45 else 0
                         if row['children']: self._text(self.body, '▾' if row['open'] else '▸', x,y+h/2,w,fg)
@@ -438,9 +441,10 @@ class SmoothTaskTable(ttk.Frame):
                             self._text(self.body,value,x+3,y+h/2,size,ink[k],True)
                         elif col=='name' and row['children']:
                             self._text(self.body,tr(value),x,y+h/2,w,fg)
-                        elif col=='name' and key in getattr(self,'lanes',{}) and h>53:
-                            self._text(self.body,value,x,y+h/2-10,w,fg)
-                            self._text(self.body,'#'+str(self.order.get(key,i+1)).zfill(3),x,y+h/2+11,w,fg if selected else colors['muted'])
+                        elif col=='name' and key in getattr(self,'lanes',{}) and h>=max(54,2*self.font.metrics('linespace')+8):
+                            dy=self.font.metrics('linespace')/2+1
+                            self._text(self.body,value,x,y+h/2-dy,w,fg)
+                            self._text(self.body,'#'+str(self.order.get(key,i+1)).zfill(3),x,y+h/2+dy,w,fg if selected else colors['muted'])
                         elif col in ('include','octane') and value in ('☐', '☑'):
                             from visuals import check_image
                             img=check_image(self,self.octane_box_size,value=='☑',key==self.hot_check,getattr(self,'locked',False))
@@ -450,7 +454,7 @@ class SmoothTaskTable(ttk.Frame):
                             box(self.body,x+4,y+8,x+w-4,y+h-8,colors['base'],colors['line'],7)
                             self._text(self.body,value or tr('預設'),x,y+h/2,w,colors['foreground'] if value else colors['muted'],True)
                         else:
-                            self._text(self.body,value,x,y+h/2,w,fg)
+                            self._text(self.body,value,x,y+h/2,min(w,width-x-2),fg)
                 x+=w
         if self._yscroll:self._yscroll(*self.yview())
         if self._xscroll:self._xscroll(*self.xview())

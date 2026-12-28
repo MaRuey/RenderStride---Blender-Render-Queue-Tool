@@ -15,13 +15,13 @@
 
 [**Quick guide · English**](WIFI.en.md) · [**操作教學 · 繁體中文**](WIFI.zh-TW.md)
 
-**1.3.0** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
+**1.4.0** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
 
 ## Download / 下載
 
 [**Download RenderStride for Windows x64 · 下載 Windows 免安裝版**](https://github.com/MaRuey/RenderStride---Blender-Render-Queue-Tool/releases)
 
-1. Under **Assets**, download `RenderStride-1.3.0-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
+1. Under **Assets**, download `RenderStride-1.4.0-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
 2. Extract the entire ZIP and open `RenderStride.exe`. 完整解壓，保留 `runtime/` 和 `image/`，雙擊 `RenderStride.exe`。
 3. Select `blender.exe` in Settings. Python is included. 請另行安裝 Blender，並在設定中選擇 `blender.exe`，免安裝版已內建 Python。
 
@@ -30,7 +30,7 @@
 ## What you can do
 
 - **Organize a queue.** Drop in `.blend` files, set frame ranges and output folders, reorder jobs, or schedule a start time.
-- **Monitor renders.** Switch between board and list views, inspect logs, preview image sequences, and resume from confirmed frames.
+- **Monitor renders.** Switch between board and list views, inspect logs, preview image sequences, and repair missing frames.
 - **Send a project.** Choose a paired computer and transfer a project folder, or use a shared project path.
 - **Split an animation.** Divide a frame range evenly across the local computer and paired receivers. Each computer renders complete frames.
 
@@ -84,12 +84,14 @@ RenderStride 是 Windows 版 Blender 渲染排程工具。可以在本機排多�
 4. 多機操作請看[區域網路設定與分幀指南](WIFI.zh-TW.md)。目前採平均分幀，各台需分別啟動佇列，輸出也需自行整合。
 
 
-## 1.3.0 updates / 更新
+## 1.4.0 updates / 更新
 
-- **Receiver / Controller** sections now use a single pairing code. No Wi-Fi discovery is required.
-- Renaming a job preserves its progress. Hover over a truncated card title to read the full name.
-- 連線設定已區分接收方和主控方。直接貼上配對資訊即可連線，已移除 Wi-Fi 搜尋。
-- 只改名稱會保留完成狀態及進度。任務卡長名稱以 `...` 省略，滑鼠移到名稱上可看全文。
+- **Preflight** checks project paths, output permissions, free space and overlapping ranges. Normal renders stop at existing outputs.
+- **Resume / repair** keeps readable frames and fills gaps. Empty files and detected PNG/JPEG damage are backed up in `.rs-backup-*` before rendering. **Restart** backs up all matching files. Use single-view image sequences and a separate folder per scene. Existing images cannot prove which scene or settings produced them.
+- Right-click a folder heading to choose its color in both views.
+- **渲染前檢查**會檢查專案路徑、輸出權限、剩餘空間與幀範圍衝突。一般渲染遇到同名輸出會停止。
+- **續算／補幀**保留可讀影格，補算缺幀。空檔及偵測到損壞的 PNG／JPEG 會先移到 `.rs-backup-*`。**從頭重排**會備份所有同名輸出。限單視角圖片序列，請為各場景分開資料夾，避免沿用其他場景或舊設定的圖片。
+- 右鍵點資料夾標題可選擇底色，看板與清單同步顯示。
 
 ## Windows portable build
 

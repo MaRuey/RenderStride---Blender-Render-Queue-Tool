@@ -16,8 +16,8 @@
 確認測試通過，且 main 已推送。從專案根目錄使用 PowerShell 執行下列指令。若版本已改，請同步替換 Tag。不要重複使用已發行的 Tag。
 
 ```powershell
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.4.0
+git push origin v1.4.0
 ```
 
 推送 v 開頭的 Tag 會檢查它是否等於 `v` 加上 `src/queue_utils.py` 的 APP_VERSION。只接受三段數字的正式版號。測試、打包、解壓啟動與校驗通過後，才會建立附有 ZIP 和校驗檔的草稿。確認 This is a pre-release 未勾選。前往 Releases 檢查說明及附件，確認後自行按 Publish release。請勿先手動建立同名 Release。

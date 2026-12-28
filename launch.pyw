@@ -14,7 +14,7 @@ from queue_utils import APP_VERSION
 from edition import NETWORK
 
 
-FILES = ('edition.py','desktop.py','sequence_view.py','visuals.py','folder_import.py','task_popup.py','file_drop.py', 'blender_discovery.py', 'dashboard.py', 'render_queue.py', 'blender_worker.py', 'queue_utils.py', 'task_view.py', 'smooth_table.py', 'ui_text.py', 'locales.json',
+FILES = ('preflight.py','edition.py','desktop.py','sequence_view.py','visuals.py','folder_import.py','task_popup.py','file_drop.py', 'blender_discovery.py', 'dashboard.py', 'render_queue.py', 'blender_worker.py', 'queue_utils.py', 'task_view.py', 'smooth_table.py', 'ui_text.py', 'locales.json',
          'instance_lock.py', 'runtime_support.py', 'windows_tray.py')
 
 

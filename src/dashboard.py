@@ -29,11 +29,11 @@ def frames(t):
     return (total if lane(t) == 3 else min(total, max(0, t.get('count', 0)))), total
 
 
-def box(c, x, y, right, bottom, fill, edge='', radius=9):
+def box(c, x, y, right, bottom, fill, edge='', radius=9, tags=()):
     r = min(radius, (right-x)/2, (bottom-y)/2)
     c.create_polygon(x+r,y, right-r,y, right,y, right,y+r, right,bottom-r,
                      right,bottom, right-r,bottom, x+r,bottom, x,bottom,
-                     x,bottom-r, x,y+r, x,y, x+r,y, smooth=True, fill=fill, outline=edge)
+                     x,bottom-r, x,y+r, x,y, x+r,y, smooth=True, fill=fill, outline=edge, tags=tags)
 
 
 def typography(root):
@@ -137,9 +137,10 @@ class Dashboard:
             self.tabs.append(b)
         ttk.Separator(tools, orient='vertical').pack(side='left', fill='y', padx=8)
 
+        ttk.Button(tools,text='渲染前檢查',command=a.show_preflight,style='Tool.TButton',width=0).pack(side='left')
         self.action_buttons=[]
         for text,action in [('編輯',a.edit),('複製',a.duplicate),('↑',lambda:a.move(-1)),('↓',lambda:a.move(1)),
-                ('略過／恢復',a.toggle_skip),('來源資料夾',a.open_source_folder),('輸出資料夾',a.open_output),('續算',a.reset),('從頭重排',a.confirm_restart),
+                ('略過／恢復',a.toggle_skip),('來源資料夾',a.open_source_folder),('輸出資料夾',a.open_output),('續算／補幀',a.reset),('從頭重排',a.confirm_restart),
                 ('開啟原始檔',a.open_blend),('檢查設定',lambda:a.inspect_render_settings(a.selected()) if a.selected() else None),
                 ('日誌',a.open_log),('移除',a.confirm_remove)]:
             button=ttk.Button(tools,text=text,command=action,width=0,style='Tool.TButton')
@@ -514,6 +515,21 @@ class Dashboard:
     def folder_text(name):
         return tr('已完成') if name is AUTO_DONE else name
 
+    @staticmethod
+    def folder_key(name):
+        return 'auto:done' if name is AUTO_DONE else 'folder:'+name
+
+    def folder_palette(self):
+        if self.app.ui_theme=='dark':
+            return (('#91baff','#203456'),('#80dfc2','#173e36'),('#f7c478','#493621'),
+                    ('#ceaeff','#392a51'),('#ffadc6','#4d2939'),('#b5c6d7','#2b3745'))
+        return (('#315ee9','#eaf0ff'),('#11755b','#e0f6ed'),('#915505','#fff1d7'),
+                ('#7444bb','#f0e9ff'),('#b13764','#ffe9f1'),('#4a6177','#eaf0f4'))
+
+    def folder_style(self,name):
+        index=self.app.folder_colors.get(self.folder_key(name),0)
+        return self.folder_palette()[index]
+
     def folder_editor(self,task=None,folder=None):
         from smooth_table import SmoothTaskTable
         a=self.app
@@ -534,6 +550,30 @@ class Dashboard:
         target=tk.StringVar(win,'' if folder is AUTO_DONE else folder or (task or {}).get('category',''))
         entry=ttk.Combobox(bar,textvariable=target,values=names)
         entry.pack(side='left',fill='x',expand=True)
+        colors=ttk.Frame(root)
+        colors.pack(fill='x',pady=(0,10))
+        ttk.Label(colors,text='資料夾底色').pack(side='left',padx=(0,10))
+        palette=self.folder_palette()
+        pick=tk.IntVar(win)
+        swatches=[]
+        def select(index):
+            pick.set(index)
+            for i,btn in enumerate(swatches):
+                btn.configure(text='✓' if i==index else '')
+        for i,(accent,tint) in enumerate(palette):
+            btn=tk.Button(colors,width=3,relief='flat',bg=tint,fg=accent,
+                          activebackground=tint,activeforeground=accent,cursor='hand2',
+                          command=lambda i=i:select(i))
+            btn.pack(side='left',padx=3)
+            swatches.append(btn)
+        def load_color(*_):
+            name=target.get().strip()
+            if not name and folder is AUTO_DONE:name=AUTO_DONE
+            key=self.folder_key(name)
+            if name is AUTO_DONE or name in names or key in a.folder_colors:
+                select(a.folder_colors.get(key,0))
+        target.trace_add('write',load_color)
+        load_color()
         jobs={t['id']:t for t in a.tasks}
         marked={k for k,t in jobs.items() if t is task or (folder and self.category(t)==folder)}
         foot=ttk.Frame(root)
@@ -564,11 +604,18 @@ class Dashboard:
             if k in jobs:marked.symmetric_difference_update([k]);redraw()
         def apply(clear=False):
             name=target.get().strip()
-            if not marked or (not clear and not name):
+            builtin=folder is AUTO_DONE and not name and not clear
+            if not builtin and (not marked or (not clear and not name)):
                 notice.configure(text='請勾選任務並填寫名稱')
                 return
-            if self.assign(marked,'' if clear else name):win.destroy()
-            else:notice.configure(text='無法儲存佇列')
+            previous=a.folder_colors.copy()
+            if not clear:
+                a.folder_colors[self.folder_key(AUTO_DONE if builtin else name)]=pick.get()
+            if self.assign(set() if builtin else marked,'' if clear else name):
+                win.destroy()
+            else:
+                a.folder_colors=previous
+                notice.configure(text='無法儲存佇列')
         table.body.bind('<Button-1>',lambda e:toggle(table.identify_row(e.y)),add='+')
         table.body.bind('<space>',lambda e:toggle(table.focus()))
         ttk.Button(foot,text='套用',style='Primary.TButton',command=apply).pack(side='right')
@@ -711,11 +758,12 @@ class Dashboard:
             for begin,finish,name,count,frac in parents:
                 top,bottom=39+begin-offset,39+finish-offset
                 if bottom<38 or top>h:continue
-                box(c,x+3,top,r-3,bottom,self.tints[1],self.line,10)
+                accent,tint=self.folder_style(name)
+                box(c,x+3,top,r-3,bottom,tint,accent,10)
                 self.folder_hits.append((x+3,top,r-3,top+35,k,name))
-                label(c,x+13,top+17,'▾' if frac>.5 else '▸',self.colors[1],14)
-                label(c,x+30,top+17,self.fit(self.folder_text(name),self.name_font,r-x-76),self.colors[1],13,True)
-                label(c,r-15,top+17,str(count),self.colors[1],12,True,'e')
+                label(c,x+13,top+17,'▾' if frac>.5 else '▸',accent,14)
+                label(c,x+30,top+17,self.fit(self.folder_text(name),self.name_font,r-x-76),accent,13,True)
+                label(c,r-15,top+17,str(count),accent,12,True,'e')
             outer_x,outer_r=x,r
             for begin,j,inset,reveal in entries:
                 x,r=outer_x+inset,outer_r-inset

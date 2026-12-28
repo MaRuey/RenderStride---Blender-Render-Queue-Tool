@@ -6,6 +6,8 @@ import sys
 import time
 import traceback
 import bpy
+import uuid
+import zlib
 
 PREFIX = 'BRQ_EVENT '
 def emit(kind, **data):
@@ -76,6 +78,96 @@ def report_settings(scene, unavailable_engine=False):
         pass
 
 
+class PreflightError(RuntimeError):
+    pass
+
+
+def png_intact(stream):
+    if stream.read(8) != b'\x89PNG\r\n\x1a\n':
+        return False
+    has_data = False
+    while True:
+        header = stream.read(8)
+        if len(header) != 8:
+            return False
+        size = int.from_bytes(header[:4], 'big')
+        kind = header[4:]
+        crc = zlib.crc32(kind)
+        remaining = size
+        while remaining:
+            block = stream.read(min(remaining, 1024 * 1024))
+            if not block:
+                return False
+            crc = zlib.crc32(block, crc)
+            remaining -= len(block)
+        if stream.read(4) != crc.to_bytes(4, 'big'):
+            return False
+        if kind == b'IDAT':
+            has_data = True
+        if kind == b'IEND':
+            return size == 0 and has_data
+
+
+def valid_image(path):
+    # Permission and I/O errors must never be treated as corruption.
+    with open(path, 'rb') as stream:
+        if not stream.read(1):
+            return False
+        stream.seek(0)
+        ext = os.path.splitext(path)[1].lower()
+        if ext == '.png' and not png_intact(stream):
+            return False
+        if ext in ('.jpg', '.jpeg'):
+            if os.fstat(stream.fileno()).st_size < 4:
+                return False
+            stream.seek(-2, 2)
+            if stream.read() != b'\xff\xd9':
+                return False
+    try:
+        image = bpy.data.images.load(path, check_existing=False)
+    except RuntimeError as exc:
+        raise PreflightError(f'Cannot verify image. Check or move this file: {path}') from exc
+    try:
+        if min(image.size) <= 0:
+            raise PreflightError(f'Cannot decode image. Check or move this file: {path}')
+        return True
+    finally:
+        bpy.data.images.remove(image)
+
+
+def plan_frames(scene, config):
+    mode = config.get('output_mode', 'protect')
+    ranges, keep, replace = [], [], []
+    last_scan = time.monotonic()
+    for frame in range(scene.frame_start, scene.frame_end+1):
+        if time.monotonic() - last_scan >= 2:
+            emit('scan', frame=frame)
+            last_scan = time.monotonic()
+        path = scene.render.frame_path(frame=frame)
+        if os.path.normcase(os.path.normpath(os.path.dirname(path))) != os.path.normcase(os.path.normpath(config['output'])):
+            raise PreflightError(f'Unsafe output path: {path}')
+        if os.path.lexists(path):
+            if os.path.islink(path) or not os.path.isfile(path):
+                raise PreflightError(f'Unsafe output path: {path}')
+            if mode == 'repair' and valid_image(path):
+                keep.append((frame, path))
+                continue
+            if mode not in ('repair', 'restart'):
+                raise PreflightError(f'Output exists. Use Resume / repair or change the output folder: {path}')
+            replace.append(path)
+        if ranges and ranges[-1][1] == frame - 1:
+            ranges[-1][1] = frame
+        else:
+            ranges.append([frame, frame])
+    if replace:
+        backup = os.path.join(config['output'], '.rs-backup-' + uuid.uuid4().hex)
+        os.mkdir(backup)
+        for path in replace:
+            os.rename(path, os.path.join(backup, os.path.basename(path)))
+        emit('backup', path=backup, count=len(replace))
+    return ranges, keep
+
+
 def main():
     args = sys.argv[sys.argv.index('--') + 1:]
     config = json.loads(args[0])
@@ -102,18 +194,34 @@ def main():
         emit('range', start=scene.frame_start, end=scene.frame_end, fps=scene.render.fps/scene.render.fps_base)
         return
     if config.get('use_octane') and 'octane' not in scene.render.engine.lower():
-        raise RuntimeError('Octane required. Check your licensed plugin and scene render engine.')
+        raise PreflightError('Octane required. Check your licensed plugin and scene render engine.')
+    if not scene.camera and not (scene.render.use_sequencer and scene.sequence_editor):
+        raise PreflightError('No active camera. Set the scene camera and save the project.')
+    if scene.render.use_multiview:
+        raise PreflightError('Multiview needs separate output checks. Use a single view for this queue.')
     scene.frame_start = int(config['start'])
     scene.frame_end = int(config['end'])
     scene.frame_step = 1
-    scene.render.filepath = os.path.join(config['output'], 'frame_####')
+    output = config['output']
+    # Blender versions with path templates interpret braces even in directory names.
+    if '{' in output or '}' in output:
+        scene.render.filepath = os.path.join(output.replace('{','{{').replace('}','}}'), 'frame_####')
+        resolved = os.path.dirname(scene.render.frame_path(frame=scene.frame_start))
+        if os.path.normcase(os.path.normpath(resolved)) != os.path.normcase(os.path.normpath(output)):
+            scene.render.filepath = os.path.join(output, 'frame_####')
+    else:
+        scene.render.filepath = os.path.join(output, 'frame_####')
     scene.render.use_file_extension = True
     # Image sequences allow exact per-frame completion and recovery.
     if scene.render.image_settings.file_format in {'FFMPEG', 'AVI_JPEG', 'AVI_RAW'}:
-        raise RuntimeError('Please save the blend file with PNG / JPEG / OpenEXR image output, not video.')
-    scene.render.use_overwrite = True
+        raise PreflightError('Please save the blend file with PNG / JPEG / OpenEXR image output, not video.')
+    scene.render.use_overwrite = False
     scene.render.use_placeholder = False
-    written = set()
+    original = scene.frame_start, scene.frame_end
+    ranges, kept = plan_frames(scene, config)
+    written = {frame for frame, path in kept}
+    for pos in range(0, len(kept), 20):
+        emit('preserved', frames=kept[pos:pos+20])
     render_clock = time.monotonic()
     def on_write(s, *unused):
         try:
@@ -129,10 +237,13 @@ def main():
     emit('ready', engine=scene.render.engine, total=scene.frame_end-scene.frame_start+1)
     report_settings(scene)
     try:
-        result = bpy.ops.render.render(animation=True)
-        if 'FINISHED' not in result:
-            raise RuntimeError('Render was cancelled: ' + str(result))
-        expected = set(range(scene.frame_start, scene.frame_end+1))
+        for start, end in ranges:
+            scene.frame_start, scene.frame_end = start, end
+            result = bpy.ops.render.render(animation=True)
+            if 'FINISHED' not in result:
+                raise RuntimeError('Render was cancelled: ' + str(result))
+        scene.frame_start, scene.frame_end = original
+        expected = set(range(original[0], original[1]+1))
         verified=written==expected
         completion(config,verified,len(written))
         if not verified:emit('monitor_warning',message='Write callbacks incomplete; verify output files.')
@@ -144,6 +255,6 @@ def main():
 try:
     main()
 except Exception as exc:
-    emit('error', message=str(exc))
+    emit('error', message=str(exc), preflight=isinstance(exc, PreflightError))
     traceback.print_exc()
     raise

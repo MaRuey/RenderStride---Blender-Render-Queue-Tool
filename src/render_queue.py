@@ -19,6 +19,7 @@ from ui_text import ttk, tr, DisplayVar, ThemedDialog, set_language, language
 from smooth_table import SmoothTaskTable
 from dashboard import Dashboard
 import blender_discovery as discovery
+import preflight
 from task_view import TaskViewMixin
 from edition import NETWORK
 from queue_utils import APP_VERSION, atomic_json, PREVIEW_WIDTH, PREVIEW_HEIGHT
@@ -38,7 +39,7 @@ OCTANE_CHECK_INTERVAL = 30        # seconds between probes while silent
 OCTANE_SERVER_FAILURE_LIMIT = 10  # Server-caused retries, separate from the attempt limit
 OCTANE_RECOVERY_RETRIES = 6       # failed restart attempts before giving up
 TASK_FILE_FORMAT = 'blender-render-queue.tasks'
-TERMINAL = {'完成', '失敗', '已停止', '已暫停', '中斷', '已取消', '結束待核對'}
+TERMINAL = {'待檢查', '完成', '失敗', '已停止', '已暫停', '中斷', '已取消', '結束待核對'}
 
 
 def worker_script():
@@ -109,6 +110,8 @@ def command(executable, task):
     payload = {key: task[key] for key in ('start', 'end', 'output')}
     payload['use_octane'] = task.get('use_octane') is True
     payload['start'] = task.get('run_start', task['start'])
+    payload['output_mode'] = ('repair' if task.get('resume') else
+                              'restart' if task.get('restart_confirmed') else 'protect')
     if task.get('completion_file'):
         payload.update(completion_file=task['completion_file'], completion_token=task['completion_token'])
     return [executable, *(['--disable-autoexec'] if task.get('peer_job') else []), '-b', task['blend'], '--python-exit-code', '10',
@@ -335,6 +338,7 @@ class App(TaskViewMixin, tk.Tk):
         self.attempt_limit = tk.StringVar(value='5')
         self.summary = DisplayVar(value='新增任務後，按「開始佇列」。')
         self.status = DisplayVar(value='尚未執行')
+        self.folder_colors = {}
         self.ui_language = "en"
         self.list_fraction = 1.0
         self.row_px = 0
@@ -417,6 +421,9 @@ class App(TaskViewMixin, tk.Tk):
             data = json.loads(source.read_text(encoding='utf-8'))
             if 'text_percent' in self.__dict__ and type(data.get('text_percent')) is int:self.text_percent.set(min(200,max(75,int(data.get('text_percent',100)))))
             self.tasks = data.get('tasks', [])
+            palette=data.get('folder_colors')
+            if isinstance(palette,dict):
+                self.folder_colors={key:value for key,value in palette.items() if type(value) is int and 0<=value<6}
             self.ui_language = 'en' if data.get('ui_language','en') == 'en' else 'zh_TW'
             fraction = data.get('list_fraction', 1)
             if type(fraction) in (float, int):
@@ -464,6 +471,7 @@ class App(TaskViewMixin, tk.Tk):
 
     def queue_payload(self):
         return dict(text_percent=self.text_percent.get() if 'text_percent' in self.__dict__ else 100,ignored_blender=self.__dict__.get('ignored_blender',''), view_mode=self.__dict__.get('view_mode','board'), list_fraction=self.__dict__.get('list_fraction', 1), row_px=self.__dict__.get('row_px', 0), ui_language=self.__dict__.get('ui_language', 'en'), list_zoom=self.__dict__.get('list_zoom', 1.0), tasks=self.tasks, ui_theme=self.__dict__.get('ui_theme', 'dark'), 
+                      folder_colors=dict(self.__dict__.get('folder_colors',{})),
                       completed_folded=self.__dict__.get('completed_folded', {}), blender=self.blender.get(),
                       octane_server=self.octane_server.get(),
                       schedule=self.schedule.get(),
@@ -916,6 +924,10 @@ class App(TaskViewMixin, tk.Tk):
 
     def task_context_menu(self,event):
         import task_popup
+        folder=self.tree.folder_at(event.y)
+        if folder is not None:
+            self.dashboard.folder_editor(folder=folder)
+            return 'break'
         row=self.tree.identify_row(event.y)
         if row and row!=':completed':
             self.tree.selection_set(row)
@@ -926,8 +938,47 @@ class App(TaskViewMixin, tk.Tk):
     def confirm_remove(self):
         if self.selected() and self.ui_message('askyesno', '移除任務', '只從清單移除此任務，保留 .blend 與已輸出圖片。是否繼續？', parent=self): self.remove()
 
+    def show_preflight(self):
+        win=self.themed_dialog()
+        win.transient(self)
+        win.title('渲染前檢查')
+        frame=ttk.Frame(win,padding=16)
+        frame.pack(fill='both',expand=True)
+        self.notice_heading(frame,'渲染前檢查')
+        ttk.Label(frame,text='檢查未略過的任務。引擎、相機及確切輸出檔名將在渲染前由 Blender 檢查。',
+                  wraplength=600).pack(anchor='w',pady=(0,10))
+        style=ttk.Style(self)
+        body=tk.Text(frame,width=78,height=15,wrap='word',relief='flat',padx=10,pady=8,
+                     background=style.lookup('TEntry','fieldbackground'),
+                     foreground=style.lookup('TLabel','foreground'))
+        scroll=ttk.Scrollbar(frame,command=body.yview)
+        scroll.pack(side='right',fill='y')
+        body.configure(yscrollcommand=scroll.set)
+        body.pack(fill='both',expand=True)
+        body.insert('end',tr('檢查中…'))
+        body.configure(state='disabled')
+        jobs=[dict(t) for t in self.tasks]
+        executable=self.blender.get().strip()
+        results=queue.Queue()
+        def scan():
+            try:results.put(preflight.report(executable,jobs))
+            except Exception as exc:results.put(str(exc))
+        def display():
+            try:content=results.get_nowait()
+            except queue.Empty:
+                win.after(100,display)
+                return
+            body.configure(state='normal')
+            body.delete('1.0','end')
+            body.insert('end',content)
+            body.configure(state='disabled')
+        win.bind('<Escape>',lambda e:win.destroy())
+        self.show_centered(win)
+        threading.Thread(target=scan,daemon=True).start()
+        win.after(100,display)
+
     def confirm_restart(self):
-        if self.selected() and self.ui_message('askyesno', '從頭重排', '此任務會從起始幀重算，並覆寫同名輸出。是否繼續？', parent=self): self.restart_selected()
+        if self.selected() and self.ui_message('askyesno', '從頭重排', '先備份同名輸出，再從起始幀重算。是否繼續？', parent=self): self.restart_selected()
 
     def update_action_state(self):
         if 'task_buttons' not in self.__dict__: return
@@ -1963,6 +2014,8 @@ class App(TaskViewMixin, tk.Tk):
         t.update(status='等待中', skipped=False, resume=not restart,
                  attempts=0, retry_at=0,
                  note='輪到此任務時從原始起始幀重算。' if restart else '輪到此任務時自動續算未完成影格。')
+        t['restart_confirmed']=restart
+        t['rescan_outputs']=not restart
         if restart:
             t.update(completed={}, count=0, run_start=t['start'])
         if not self.save():
@@ -1985,9 +2038,9 @@ class App(TaskViewMixin, tk.Tk):
         panel = ttk.Frame(win, padding=22)
         panel.pack(fill='both', expand=True)
         self.notice_heading(panel,'繼續渲染或重新開始')
-        remaining = f'從第 {first} 幀繼續' if first <= task['end'] else '所有影格已有完成紀錄，無需重算'
+        remaining = '驗證既有輸出並補幀'
         ttk.Label(panel, text=task['name'], localize=False, font=(self.faces[1],-18)).pack(anchor='w')
-        ttk.Label(panel, text=f"原始範圍：{task['start']}～{task['end']}\n已確認輸出：{count} 幀\n繼續：{remaining}\n重新開始：從第 {task['start']} 幀重算，覆寫同名輸出。", justify='left').pack(anchor='w', pady=15)
+        ttk.Label(panel, text=f"原始範圍：{task['start']}～{task['end']}\n已確認輸出：{count} 幀\n繼續：{remaining}\n重新開始：從第 {task['start']} 幀重算，先備份同名輸出。", justify='left').pack(anchor='w', pady=15)
         buttons = ttk.Frame(panel)
         buttons.pack(fill='x')
         def select(value):
@@ -2004,7 +2057,8 @@ class App(TaskViewMixin, tk.Tk):
     def prepare_requeue(self, task):
         records = completed_outputs(task)
         first = next_unfinished(task, records)
-        choice = self.choose_resume(task, first, len(records)) if task.get('started') or records or task.get('count') else 'restart'
+        interactive = bool(task.get('started') or records or task.get('count'))
+        choice = self.choose_resume(task, first, len(records)) if interactive else 'restart'
         if choice is None:
             return False
         if choice == 'restart':
@@ -2012,7 +2066,9 @@ class App(TaskViewMixin, tk.Tk):
             first = task['start']
         task.update(completed=records, count=len(records), run_start=first,
                     resume=choice == 'resume', ended='', note='', attempts=0, retry_at=0)
-        task['status'] = '等待中' if first <= task['end'] else '完成'
+        task['restart_confirmed']=interactive and choice=='restart'
+        task['rescan_outputs']=choice=='resume'
+        task['status'] = '等待中'
         self.save()
         return True
 
@@ -2059,13 +2115,23 @@ class App(TaskViewMixin, tk.Tk):
         if not self.current:
             self.summary.set('佇列已暫停；按「開始佇列」繼續。')
 
+    def block_preflight(self, task, reason):
+        task.update(status='待檢查',note=reason,ended=stamp())
+        if self.fail_stop.get():
+            self.armed=False
+            self.user_paused=True
+        self.status.set(task['name']+' — '+reason)
+        self.runtime_save()
+        self.optional('清單顯示',self.refresh)
+
     def launch(self, task):
         if not self.renderer_priority():
             self.optional('狀態顯示',self.summary.set,'正在讓縮圖／幀範圍輔助程序讓位，渲染優先。')
             return
         self.resume_first=None
         task.pop('cancel_requested', None)
-        records=completed_outputs(task) if task.get('resume') else {}
+        rescan=task.get('rescan_outputs')
+        records=completed_outputs(task) if task.get('resume') and not rescan else {}
         task['run_start']=next_unfinished(task,records) if task.get('resume') else task['start']
         if task['run_start']>task['end']:
             task.update(status='完成',count=len(records));self.runtime_save();self.optional('清單顯示',self.refresh);return
@@ -2079,6 +2145,14 @@ class App(TaskViewMixin, tk.Tk):
             for other in self.tasks:
                 if other.get('octane_wait') == 'Octane 未開啟':
                     other.pop('octane_wait', None)
+        # Validate again at dispatch, including jobs added during a live render.
+        try:
+            preflight.inspect_paths(task)
+        except (ValueError,OSError) as exc:
+            self.block_preflight(task,str(exc))
+            return
+        task.pop('rescan_outputs',None)
+        task.pop('preflight_problem',None)
         self.current=task;self.stop_requested=self.done_signal=False
         self.frames=set()
         self.frame_intervals=deque(maxlen=60)
@@ -2109,6 +2183,7 @@ class App(TaskViewMixin, tk.Tk):
         try:
             Path(task['output']).mkdir(parents=True,exist_ok=True)
             cmd=command(self.blender.get().strip(),task)
+            task.pop('restart_confirmed',None)
             env=os.environ.copy();env['PYTHONUNBUFFERED']='1'
             # Create the drainer BEFORE launching Blender: no widget or disk
             # operation can leave a running child with an undrained stdout pipe.
@@ -2261,6 +2336,12 @@ class App(TaskViewMixin, tk.Tk):
         t['ended']=stamp()
         if self.__dict__.get('stall_recovery') and t['status'] not in {'已取消', '已暫停', '完成'}:
             self.recover_stalled_render(t, t.get('note') or '長時間沒有完成幀與新日誌。')
+        elif t['status']=='失敗' and t.get('preflight_problem'):
+            t['status']='待檢查'
+            if self.fail_stop.get():
+                self.armed=False
+                self.user_paused=True
+            self.status.set(t['name']+' — '+t['note'])
         elif t['status']=='失敗':
             self.failed_attempt(t,t.get('octane_connection_error') or t.get('note') or f'Blender 程序退出碼 {code}；請查看日誌。')
         elif t['status']=='結束待核對':
@@ -2528,6 +2609,21 @@ class App(TaskViewMixin, tk.Tk):
                             self.current['status'] = '渲染中'
                         self.runtime_save()
                         dirty = True
+                elif event.get('kind') == 'scan':
+                    self.last_progress=self.last_activity=time.monotonic()
+                elif event.get('kind') == 'preserved':
+                    for f,path in event['frames']:
+                        if self.current['start']<=f<=self.current['end']:
+                            self.frames.add(f)
+                            self.current['completed'][str(f)]=path
+                            if f==self.current['start']:
+                                self.optional('縮圖排程',self.capture_thumbnail,self.current,path)
+                    self.current['count']=len(self.current['completed'])
+                    self.last_progress=self.last_activity=time.monotonic()
+                    dirty=True
+                elif event.get('kind') == 'backup':
+                    self.current['backup_path']=event['path']
+                    self.current['note']=tr('原輸出備份')+' '+event['path']
                 elif event.get('kind') == 'render_settings':
                     if self.__dict__.get('active_render_settings') is None:
                         self.last_activity = time.monotonic()
@@ -2545,7 +2641,8 @@ class App(TaskViewMixin, tk.Tk):
                 elif event.get('kind') == 'monitor_warning':
                     self.aux_warning('工作程序進度回報',event.get('message',''))
                 elif event.get('kind') == 'error':
-                    self.current['note'] = event.get('message', 'Blender error')
+                    self.current['note'] = preflight.describe(event['message']) if event.get('preflight') else tr(event.get('message', 'Blender error'))
+                    self.current['preflight_problem']=bool(event.get('preflight'))
         self.monitor_renderer()
         if self.current:
             now = time.monotonic()
@@ -2590,6 +2687,12 @@ class App(TaskViewMixin, tk.Tk):
                 checking_octane = False
                 blocked = []
                 pending = [t for t in queue_candidates(self.tasks) if t['status'] in {'等待重試', '等待中'}]
+                overlaps=preflight.conflicts(pending)
+                if overlaps:
+                    for row in pending:
+                        if row['id'] in overlaps:
+                            self.block_preflight(row,overlaps[row['id']])
+                    return
                 first=self.__dict__.get('resume_first')
                 for candidate in sorted(pending, key=lambda t: (t['id']!=first,t['status'] != '等待重試')):
                     if candidate['status'] == '等待中' and candidate['id'] in self.editing_ids:

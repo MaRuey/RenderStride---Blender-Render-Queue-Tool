@@ -114,7 +114,7 @@ def local(app,e):
            ('開啟原始檔',app.open_blend,'','↗'),('來源資料夾',app.open_source_folder,'',''),
            ('輸出資料夾',app.open_output,'',''),None,
            ('渲染設定檢查',lambda:app.inspect_render_settings(t),'','ⓘ'),('開啟任務日誌',app.open_log,'',''),
-           None,('重新排入／續算',app.reset if mutable else None,'','▶'),('從頭重排',app.confirm_restart if mutable else None,'','↻'),
+           None,('續算／補幀',app.reset if mutable else None,'','▶'),('從頭重排',app.confirm_restart if mutable else None,'','↻'),
            None,('移除',app.confirm_remove if mutable else None,'Delete','×')]
     return TaskPopup(app,app,e,items)
 
