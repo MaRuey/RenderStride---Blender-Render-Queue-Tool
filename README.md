@@ -6,7 +6,21 @@ Queue several Blender projects overnight, review finished frames, or share an an
 
 [**Quick guide · English**](WIFI.en.md) · [**操作教學 · 繁體中文**](WIFI.zh-TW.md)
 
-**1.3.0-alpha.3** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
+**1.3.0-alpha.4** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
+
+## Download / 下載
+
+**[Download ZIP · 下載完整專案（main）](https://github.com/MaRuey/RenderStride---Blender-Render-Queue-Tool/archive/refs/heads/main.zip)**
+
+| Step | English | 繁體中文 |
+| --- | --- | --- |
+| 1 | Click the link above or choose **Code → Download ZIP** on GitHub. | 點上方連結，或在 GitHub 點綠色 **Code → Download ZIP**。 |
+| 2 | Right-click the ZIP → **Extract All**. Open the folder containing `RenderStride.exe`. | 在 ZIP 上按右鍵 → **解壓縮全部**，進入有 `RenderStride.exe` 的資料夾。 |
+| 3 | Follow [Quick start](#quick-start) to install Python and dependencies, then double-click `RenderStride.exe`. | 先依下方 [Quick start](#quick-start) 安裝 Python 和依賴套件，再雙擊 `RenderStride.exe`。 |
+
+Keep `launch.pyw`, `src/` and `image/` beside the EXE. The ZIP follows the main branch and may change.
+
+請保留與 EXE 同層的 `launch.pyw`、`src/` 和 `image/`。單獨下載 EXE 無法啟動。此連結會下載 main 分支當前版本。
 
 ## What you can do
 
@@ -42,7 +56,7 @@ English is the default on first launch. Existing language preferences are preser
 
 ## Render over a private LAN
 
-Start the worker on the receiving computer, connect from the controller, then approve the request on the receiver. Follow the [English quick guide](WIFI.en.md) or [繁體中文操作教學](WIFI.zh-TW.md) for the exact fields, a three-computer example and troubleshooting.
+On B, choose **Receiver → Start worker → Copy pairing info**. Paste it on A under **Controller**, click **Connect to receiver**, then approve on B. Follow the [English quick guide](WIFI.en.md) or [繁體中文操作教學](WIFI.zh-TW.md) for the exact fields, a three-computer example and troubleshooting.
 
 Each receiver accepts one controller at a time. A session allows up to 20 GiB of incoming data including cached files and project copies. Each output download is limited to 20 GiB and requires remote control permission. The local cache and activity log are under `%LOCALAPPDATA%\BlenderRenderQueuePersonal\network`.
 
@@ -52,8 +66,6 @@ Each receiver accepts one controller at a time. A session allows up to 20 GiB of
 - Local CMD runs immediately when you press Enter or Run. The remote interface exposes only approved application operations. Remote logs are read-only.
 - Frame allocation is static. Automatic load balancing, reassignment after disconnects, output merging, and built-in internet relaying are unavailable.
 - The three-node workflow was tested on one computer using loopback. Physical multi-PC and Octane workflows still need validation.
-- **Known issue:** Renaming a completed job can return it to the pending queue. Check its status before restarting the queue.
-- **Known issue:** Long job names can be clipped on cards. Ellipsis and full-name hover text are pending.
 
 ## 繁體中文快速入門
 
@@ -64,13 +76,19 @@ RenderStride 是 Windows 版 Blender 渲染排程工具。可以在本機排多�
 3. 確認 Blender 路徑，加入專案，選擇新的輸出資料夾，先試算 1–3 幀。
 4. 多機操作請看[區域網路設定與分幀指南](WIFI.zh-TW.md)。目前採平均分幀，各台需分別啟動佇列，輸出也需自行整合。
 
-**已知問題**　完成的任務重新命名後，可能回到等待狀態。再次啟動佇列前請先確認。過長的任務名稱目前可能被截斷，尚未支援省略號與滑鼠懸停顯示全名。
+
+## Alpha 4 updates / 更新
+
+- **Receiver / Controller** sections now use a single pairing code. No Wi-Fi discovery is required.
+- Renaming a job preserves its progress. Hover over a truncated card title to read the full name.
+- 連線設定已區分接收方和主控方。直接貼上配對資訊即可連線，已移除 Wi-Fi 搜尋。
+- 只改名稱會保留完成狀態及進度。任務卡長名稱以 `...` 省略，滑鼠移到名稱上可看全文。
 
 ## Development
 
-Run `py -3 -X utf8 -m unittest discover -s tests` from the repository root. GUI tests need a graphical desktop. Some integration tests require Blender on PATH or a specific operating system.
+From the repository root in PowerShell, run `$env:PYTHONPATH = "$PWD\src"` followed by `py -3 -X utf8 -m unittest discover -s tests`. GUI tests need a graphical desktop. Some integration tests require Blender on PATH or a specific operating system.
 
-The desktop entry point is [render_queue.py](render_queue.py). [blender_worker.py](blender_worker.py) runs inside Blender. [network_ui.py](network_ui.py) manages pairing and dispatch, and [peer.py](peer.py) handles transfers. Windows launcher sources are in [launcher/](launcher/).
+The desktop entry point is [render_queue.py](render_queue.py). [blender_worker.py](src/blender_worker.py) runs inside Blender. [network_ui.py](src/network_ui.py) manages pairing and dispatch, and [peer.py](src/peer.py) handles transfers. Windows launcher sources are in [launcher/](launcher/).
 
 ## License and credits
 

@@ -8,6 +8,15 @@ from control_ui import Filters
 from peer import Worker,Client,safe,scan
 import wifi,json
 
+def pairing_details(address, key):
+    if key.startswith('RS1|'):
+        _,address,key=key.split('|',2)
+    ip,_,port=address.partition(':')
+    if not (wifi.local(ip) or ip=='127.0.0.1') or not port.isdecimal() or not 1024<=int(port)<=65535:
+        raise ValueError(tr('請貼上配對資訊或填寫接收方的 IP:Port'))
+    if key.count('.')!=1:raise ValueError(tr('請貼上配對資訊或填寫接收方的 IP:Port'))
+    return address,key
+
 def split_frames(start,end,workers):
     if workers<1 or end-start+1<workers:raise ValueError(tr('影格數少於電腦數'))
     size,extra=divmod(end-start+1,workers)
@@ -178,6 +187,12 @@ class Network:
             if t['status']=='完成':raise ValueError('Already complete')
             t.update(status='已取消',ended=stamp())
         elif op in ('edit','duplicate'):
+            if op=='edit' and all(data[k]==t.get(k,False) for k in ('start','end','use_octane')):
+                if not isinstance(data['name'],str) or not data['name'].strip():raise ValueError('Invalid name')
+                t['name']=data['name'].strip()
+                a.runtime_save()
+                a.optional('清單顯示',a.refresh)
+                return 'OK'
             row=tasks_from_payload(task_file_payload([dict(t,**{k:data[k] for k in ('name','start','end','use_octane')})]))[0]
             row.update(peer_job=True,peer_session=self.session,note='Network')
             if op=='duplicate':
@@ -210,6 +225,7 @@ class Network:
             threading.Thread(target=server.close,daemon=True).start()
             self.invite.set('')
             self.bind.configure(state='normal')
+            self.port_entry.configure(state='normal')
             self.allow_box.configure(state='normal')
             self.listen_button.configure(text='開始接收')
             self.message.set('OFF')
@@ -230,11 +246,10 @@ class Network:
             self.save_alias()
             self.server=Worker((ip,int(self.port.get())),DATA/'network',shared,lambda d:self.submit(session,d),approve=lambda addr:self.submit(session,(addr,)))
             self.session=session
-            self.invite.set(self.server.invite)
+            self.invite.set(f'RS1|{ip}:{self.server.server_port}|{self.server.invite}')
             self.server.public_name=self.alias.get()
-            try:wifi.respond(self.server,self.alias.get())
-            except OSError:self.app.ui_message('showwarning','Wi-Fi','搜尋無法啟動，請手動輸入 IP。',parent=self.win)
             self.bind.configure(state='disabled')
+            self.port_entry.configure(state='disabled')
             self.allow_box.configure(state='disabled')
             self.listen_button.configure(text='停止接收')
             self.message.set('ON  '+self.bind.get()+':'+self.port.get()+('  + Control' if self.control else '  Receive only'))
@@ -283,20 +298,12 @@ class Network:
         if self.server:self.server.public_name=name
         (DATA/'device-name.txt').write_text(name,encoding='utf8')
 
-    def search_wifi(self):
-        def display(found):
-            self.devices.configure(values=[ip+'   '+name for ip,name in found.items()])
-            self.devices.set('')
-            if found:
-                self.devices.current(0)
-                self.address.set(next(iter(found)))
-            self.message.set(tr('找到裝置')+'  '+str(len(found))+'   ·   '+tr('也可手動輸入 IP'))
-        self.work(wifi.discover,display)
-
     def connect(self):
         if self.busy:return
         try:
-            c=Client(self.address.get().strip(),self.key.get().strip())
+            address,key=pairing_details(self.address.get().strip(),self.key.get().strip())
+            self.address.set(address)
+            c=Client(address,key)
             if any(x.pin==c.pin for x in self.clients.values()):
                 raise ValueError('Already connected')
             def paired(state):
@@ -591,20 +598,26 @@ class Network:
         button(head,'分配影格',lambda:self.send(True,split=True))
         ttk.Button(head,text='連線設定',command=self.open_settings,style='Primary.TButton').pack(side='right')
         ttk.Button(head,text='立即更新',command=lambda:self.refresh() if self.client and not self.busy else None,style='Flat.TButton').pack(side='right',padx=6)
-        ttk.Label(panel,text='網路協作',font=(self.app.faces[1],-18)).pack(anchor='w',padx=14,pady=12)
-        f=line(panel)
+        def section(title,hint):
+            group=ttk.LabelFrame(panel,text=title,padding=8)
+            group.pack(fill='x',padx=12,pady=8)
+            ttk.Label(group,text=hint).pack(anchor='w',padx=8,pady=4)
+            return group
+        receiver=section('B / C   接收方｜負責渲染','先開始接收，再複製配對資訊給主控方。收到要求後請核准。')
+        f=line(receiver)
         from render_queue import DATA
         path=DATA/'device-name.txt'
         self.alias=field(f,'電腦名稱',path.read_text(encoding='utf8') if path.is_file() else socket.gethostname(),26)
         button(f,'儲存',self.save_alias)
         ttk.Label(f,text='配對密鑰限一台裝置，10 分鐘內有效').pack(side='left',padx=5)
-        f=line(panel)
+        f=line(receiver)
         ips=wifi.adapters() or ['127.0.0.1']
         ttk.Label(f,text='接收 IP').pack(side='left')
         self.bind=ttk.Combobox(f,values=ips,width=16)
         self.bind.current(0)
         self.bind.pack(side='left')
         self.port=field(f,'Port','47921',6)
+        self.port_entry=f.winfo_children()[-1]
         self.allow_box=ttk.Checkbutton(f,text='允許遠端控制',variable=self.allow)
         self.allow_box.pack(side='left',padx=6)
         self.listen_button=button(f,'開始接收',self.listen)
@@ -618,23 +631,19 @@ class Network:
                     if w.clipboard_get()==token:w.clipboard_clear()
                 except tk.TclError:pass
             w.after(60000,clear_secret)
-        button(f,'複製配對密鑰',copy_key)
-        f=line(panel)
+        button(f,'複製配對資訊',copy_key)
+        f=line(receiver)
         self.shared=field(f,'共用專案根目錄','',54)
         button(f,'選擇…',lambda:self.shared.set(filedialog.askdirectory(parent=w) or self.shared.get()))
-        ttk.Separator(panel).pack(fill='x',pady=7)
-        f=line(panel)
-        button(f,'搜尋 Wi-Fi 裝置',self.search_wifi)
-        self.devices=ttk.Combobox(f,state='readonly',width=45)
-        self.devices.pack(side='left',padx=8)
-        self.devices.bind('<<ComboboxSelected>>',lambda e:self.address.set(self.devices.get().split()[0]))
-        f=line(panel)
-        self.address=field(f,'目標 IP:Port','127.0.0.1:47921',24)
+        controller=section('A   主控方｜分派任務','貼上接收方的配對資訊，按下連線。每台接收方各配對一次。')
+        f=line(controller)
         self.key=tk.StringVar(w)
-        ttk.Label(f,text='配對密鑰').pack(side='left')
-        ttk.Entry(f,textvariable=self.key,show='*',width=24).pack(side='left')
-        button(f,'連線',self.connect)
+        ttk.Label(f,text='配對資訊').pack(side='left')
+        ttk.Entry(f,textvariable=self.key,show='*',width=46).pack(side='left')
+        button(f,'連線至接收方',self.connect)
         button(f,'中斷連線',self.disconnect)
+        f=line(controller)
+        self.address=field(f,'手動 IP:Port（僅舊版密鑰需要）','',24)
         ttk.Label(panel,textvariable=self.message,wraplength=720).pack(padx=12,pady=12)
         from smooth_table import SmoothTaskTable
         self.cards=tk.Canvas(w,height=78,highlightthickness=0,cursor='hand2')

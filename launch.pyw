@@ -7,12 +7,14 @@ import shutil
 import sys
 import tempfile
 import traceback
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / 'src'))
 from queue_utils import APP_VERSION
 from edition import NETWORK
 
 
 FILES = ('edition.py','desktop.py','sequence_view.py','visuals.py','folder_import.py','task_popup.py','file_drop.py', 'blender_discovery.py', 'dashboard.py', 'render_queue.py', 'blender_worker.py', 'queue_utils.py', 'task_view.py', 'smooth_table.py', 'ui_text.py', 'locales.json',
-         'instance_lock.py', 'runtime_support.py', 'windows_tray.py', 'logo.ico', 'mark.png', 'mark-dark.png')
+         'instance_lock.py', 'runtime_support.py', 'windows_tray.py')
 
 
 if NETWORK:
@@ -21,13 +23,16 @@ if NETWORK:
 def launch():
     if sys.version_info < (3, 10):
         raise RuntimeError('Python 3.10 or newer with Tcl/Tk is required.')
-    source = Path(__file__).resolve().parent
+    source = ROOT / 'src'
     runtime = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'BlenderRenderQueuePersonal' / 'runtime'
     runtime.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='session_', dir=runtime) as directory:
+        shutil.copytree(ROOT/'image',Path(directory)/'image')
+        directory = Path(directory)/'src'
+        directory.mkdir()
         for name in FILES:
             shutil.copy2(source / name, directory)
-        sys.path.insert(0, directory)
+        sys.path.insert(0, str(directory))
         sys.dont_write_bytecode = True
         app = Path(directory) / 'render_queue.py'
         sys.argv = [str(app)]

@@ -32,12 +32,13 @@ class WorkerRecoveryTests(Base):
             self.assertEqual(app.worker_script().read_bytes(), app.WORKER_SOURCE)
 
     def test_launcher_uses_local_app_data_instead_of_temp(self):
-        launcher = Path(app.__file__).with_name('launch.pyw')
+        launcher = Path(app.__file__).resolve().parents[1]/'launch.pyw'
         scope = runpy.run_path(str(launcher))
         data = self.root/'local-data'
         def run(staged, **kwargs):
             path = Path(staged)
             self.assertTrue(path.is_relative_to(data/'BlenderRenderQueuePersonal/runtime'))
+            self.assertTrue((path.parents[1]/'image'/'mark.png').is_file())
             self.assertTrue(path.with_name('blender_worker.py').is_file())
             self.assertEqual(path.with_name('blender_worker.py').read_bytes(), app.WORKER_SOURCE)
         with mock.patch.dict(os.environ, {'LOCALAPPDATA': str(data)}), \

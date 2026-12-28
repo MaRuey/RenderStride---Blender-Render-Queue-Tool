@@ -1,6 +1,6 @@
 # RenderStride quick guide
 
-[繁體中文](WIFI.zh-TW.md) · [Installation](README.md#quick-start) · Network 1.3.0 Alpha 3
+[繁體中文](WIFI.zh-TW.md) · [Installation](README.md#quick-start) · Network 1.3.0 Alpha 4
 
 ## Render on one computer
 
@@ -12,30 +12,18 @@
 
 **A is the computer you control. B is the computer that will help render. Start on B.** Use the same version on a trusted local network. Test a local render on each computer first. B needs `cryptography`.
 
-On both computers, open **Network → Connection settings** in the upper right. Use the top half of the settings window on B and the bottom half on A.
+On both computers, open **Network → Connection settings** in the upper right. Use only the section for your role.
 
-### 1. On B, start the worker
+| Step | Computer | Action |
+| --- | --- | --- |
+| 1 | **B · Receiver** | In the upper section, choose B’s local IPv4 address, e.g. `192.168.1.23`. Keep port `47921`, leave remote control unchecked and Shared root blank. |
+| 2 | **B · Receiver** | Click **Start worker**, confirm, then **Copy pairing info**. Send it privately to A. |
+| 3 | **A · Controller** | In the lower section, paste the entire code into **Pairing info**. Leave Manual IP:Port blank. Click **Connect to receiver**. |
+| 4 | **B · Receiver** | Verify the request came from A and approve it. On A, close settings and check for B’s name and **Online**. |
 
-| Field | First-time setting |
-| --- | --- |
-| Listen IP | Select B’s local IPv4 address, for example `192.168.1.23` |
-| Port | Keep `47921` |
-| Allow remote control | Leave unchecked |
-| Shared root | Leave blank |
+The code includes the address, port and key. It pairs one device and expires after ten minutes. Keep it private. The address `127.0.0.1` only works on the same computer.
 
-Click **Start worker** and confirm. When the button changes to **Stop worker**, B is listening. Click **Copy key** and send the key privately to A. It pairs one device and expires after ten minutes.
-
-### 2. On A, connect to B
-
-1. Click **Find Wi-Fi devices** and select B from the adjacent dropdown.
-2. Check **Worker IP:Port**. If B’s address is `192.168.1.23`, enter **`192.168.1.23:47921`**. You can type it manually if discovery fails. Use B’s actual address. The default `127.0.0.1` only reaches the same computer.
-3. Paste B’s key into **Pairing key** and click **Connection**.
-
-### 3. Approve on B and check A
-
-On B, verify that A requested the connection and approve it. On A, close Connection settings. Look for B’s name and **Online** in the network console.
-
-**Adding a third computer?** Repeat step 1 on C, use C’s address and new key in step 2 on A, then approve on C. Keep B connected. Use the top dropdown on A to switch between B and C.
+**Adding C?** Repeat the steps with C in B’s place. Keep B connected. Use the top dropdown on A to switch receivers.
 
 ## Assign work
 
@@ -55,6 +43,6 @@ For frames 1–9, A renders 1–3, B renders 4–6 and C renders 7–9. Collect 
 ## Troubleshooting
 
 - **Unsure of B’s IP?** Run `ipconfig` in Windows Command Prompt on B. Find the IPv4 address under the active Wi-Fi or Ethernet adapter.
-- **Cannot connect?** Check that B is listening, verify the address and port, and review private-network firewall permissions. Connections use TCP 47921 by default. Discovery uses UDP 47922. Guest Wi-Fi may isolate devices. Keep the firewall on and avoid public port forwarding.
-- **Key expired or rejected?** On B, click **Stop worker → Start worker** and copy a new key.
+- **Cannot connect?** Check that B is listening, verify the address and port, and review private-network firewall permissions. Connections use TCP 47921 by default. Guest Wi-Fi may isolate devices. Keep the firewall on and avoid public port forwarding.
+- **Key expired or rejected?** On B, click **Stop worker → Start worker** and copy fresh pairing info.
 - **Online but idle?** Unskip the job on the receiver and click **Start queue**. Accept only trusted projects. When finished, click **Stop worker** to close the connection. Active renders continue.

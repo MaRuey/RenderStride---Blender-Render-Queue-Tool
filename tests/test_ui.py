@@ -59,6 +59,36 @@ class UITests(unittest.TestCase):
             self.assertEqual(thread.call_args.kwargs['args'],('echo RenderStride',))
             thread.return_value.start.assert_called_once()
 
+    def test_rename_and_full_title(self):
+        from types import SimpleNamespace
+        a=self.app
+        row=a.tasks[0]
+        row.update(status='完成',count=2,thumbnail='thumb.png',completed={'1':'a','2':'b'},inherit_end=True)
+        title='長名稱 Shot_1234567890_'*10
+        expected=dict(row,name=title)
+        def rename():
+            win=a.grab_current()
+            fields=[w for frame in win.winfo_children() for w in frame.winfo_children()]
+            entry=next(w for w in fields if w.winfo_class()=='TEntry')
+            entry.delete(0,'end')
+            entry.insert(0,title)
+            next(w for w in fields if getattr(w,'_raw_text',None)=='儲存任務').invoke()
+        a.after(100,rename)
+        a.dialog(row)
+        self.assertEqual(row,expected)
+        d=a.dashboard
+        d.switch('board')
+        a.update()
+        d.draw_board()
+        c=d.board
+        d.title_hints=[]
+        d.card_title(20,65,title,120)
+        self.assertTrue(c.itemcget(c.find_all()[-1],'text').endswith('...'))
+        d.hover_image(SimpleNamespace(x=30,y=65))
+        self.assertIn(title,[c.itemcget(t,'text') for t in c.find_withtag('full_title') if c.type(t)=='text'])
+        d.hover_image()
+        self.assertFalse(c.find_withtag('full_title'))
+
     def test_three_nodes(self):
         from peer import Worker
         from network_ui import split_frames
@@ -87,7 +117,10 @@ class UITests(unittest.TestCase):
             worker=Worker(('127.0.0.1',0),base/str(i),None,submit,approve=lambda ip:True)
             self.addCleanup(worker.close)
             n.address.set('127.0.0.1:'+str(worker.server_port))
-            n.key.set(worker.invite)
+            if i:
+                n.key.set('RS1|'+n.address.get()+'|'+worker.invite)
+                n.address.set('')
+            else:n.key.set(worker.invite)
             n.connect()
             wait()
         self.assertEqual(len(n.clients),2,n.message.get())
