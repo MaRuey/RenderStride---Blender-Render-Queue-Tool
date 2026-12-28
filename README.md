@@ -19,7 +19,7 @@
 
 ## Download / 下載
 
-**[Download ZIP · 下載完整專案（main）](https://github.com/MaRuey/RenderStride---Blender-Render-Queue-Tool/archive/refs/heads/main.zip)**
+**You can download from Release : https://github.com/MaRuey/RenderStride---Blender-Render-Queue-Tool/releases**
 
 | Step | English | 繁體中文 |
 | --- | --- | --- |
