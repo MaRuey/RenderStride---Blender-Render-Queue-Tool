@@ -1,5 +1,6 @@
 """Stage and start RenderStride without a Windows console."""
 import contextlib
+import faulthandler
 import os
 from pathlib import Path
 import runpy
@@ -45,11 +46,14 @@ def main():
     log = data / ('launcher_' + os.environ.get('COMPUTERNAME', 'local') + '.log')
     with log.open('w', encoding='utf-8') as stream, contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
         try:
+            faulthandler.enable(file=stream)
             print('RenderStride '+APP_VERSION+' launcher', flush=True)
             launch()
         except Exception:
             traceback.print_exc()
             return 1
+        finally:
+            faulthandler.disable()
     return 0
 
 

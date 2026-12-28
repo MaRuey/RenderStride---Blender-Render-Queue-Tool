@@ -47,6 +47,66 @@ class UITests(unittest.TestCase):
         a.destroy();app.DATA=self.old_data;self.tmp.cleanup()
         self.assertFalse(self.errors)
 
+    @unittest.skipUnless(os.name=='nt','Windows shell drag and drop')
+    def test_shell_drop(self):
+        import ctypes as C
+        import uuid
+        from file_drop import Point, P, U
+        a=self.app
+        d=a.dashboard
+        d.switch('board')
+        a.update()
+        d.draw_board()
+        target=d.drop_target
+        enter,over,leave,drop=target.callbacks[3:]
+        shell=C.WinDLL('shell32')
+        def guid(value):
+            return (C.c_ubyte*16).from_buffer_copy(uuid.UUID(value).bytes_le)
+        def method(obj,index,*args):
+            methods=C.cast(obj,C.POINTER(C.POINTER(P)))[0]
+            return C.WINFUNCTYPE(C.c_long,P,*args)(methods[index])
+        item_id=guid('43826d1e-e718-42ee-bc55-a1e261c37bfe')
+        handler=guid('b8c0bd9f-ed24-455c-83e6-d5390c4fe8c4')
+        iid=guid('0000010e-0000-0000-c000-000000000046')
+        f=Path(self.tmp.name)/'demo.blend'
+        f.touch()
+        def point(k):
+            return Point(d.board.winfo_rootx()+int(sum(d.columns[k])/2),d.board.winfo_rooty()+72)
+        def pump():
+            a.after(100,a.quit)
+            a.mainloop()
+        for path,k in [(f,0),(f.parent,2)]:
+            item=P()
+            obj=P()
+            self.assertEqual(shell.SHCreateItemFromParsingName(str(path),None,C.byref(item_id),C.byref(item)),0)
+            try:
+                self.assertEqual(method(item,3,P,P,P,P)(item,None,C.byref(handler),C.byref(iid),C.byref(obj)),0)
+                effect=U(1)
+                with mock.patch.object(d,'import_files') as receive:
+                    enter(None,obj,0,point(k),C.byref(effect))
+                    self.assertEqual(effect.value,1)
+                    self.assertIsNone(d.guide)
+                    pump()
+                    self.assertIsNotNone(d.guide)
+                    over(None,0,point(3),C.byref(effect))
+                    self.assertEqual(effect.value,0)
+                    leave(None)
+                    pump()
+                    self.assertIsNone(d.guide)
+                    receive.assert_not_called()
+                    effect.value=1
+                    enter(None,obj,0,point(k),C.byref(effect))
+                    drop(None,obj,0,point(k),C.byref(effect))
+                    receive.assert_not_called()
+                    pump()
+                    receive.assert_called_once()
+                    paths,column=receive.call_args.args
+                    self.assertEqual(([Path(p) for p in paths],column),([path],k))
+            finally:
+                if obj.value:
+                    method(obj,2)(obj)
+                method(item,2)(item)
+
     def test_local_cmd(self):
         a=self.app
         bar=next(w for w in a.log_window.winfo_children() if w.winfo_class()=='TFrame')

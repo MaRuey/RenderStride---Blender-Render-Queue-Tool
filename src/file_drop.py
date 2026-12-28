@@ -22,6 +22,11 @@ class DropTarget:
         self.refs=1
         self.paths=[]
         self.copy=False
+        self.closed=False
+        self.hover=None
+        self.drawn=None
+        self.pending=None
+        self.timer=None
         ids=[uuid.UUID('00000'+n+'-0000-0000-c000-000000000046').bytes_le for n in ('000','122')]
         def query(this,iid,out):
             if C.string_at(iid,16) in ids:
@@ -38,33 +43,38 @@ class DropTarget:
             return self.refs
         def leave(this):
             self.paths=[]
-            self.d.cancel_drag()
+            self.hover=None
             return 0
         def enter(this,obj,keys,pt,effect):
             self.copy=bool(effect[0]&1)
             try:self.paths=self.files(obj)
             except Exception:self.paths=[]
-            if self.paths:
-                from ui_text import tr
-                path=Path(self.paths[0])
-                self.d.drop_name=(path.name or str(path)) if len(self.paths)==1 else str(len(self.paths))+' '+tr('個項目')
             return over(this,keys,pt,effect)
+
+        # Windows can call IDropTarget while Tcl is dispatching a native message.
+        # Never enter Tk here, even for winfo_* or after(). The timer below
+        # is registered by Tk before any drag starts.
+        user=C.WinDLL('user32')
         def target(pt):
-            C.windll.user32.ScreenToClient(self.hwnd,C.byref(pt))
-            return self.d.column_at(pt.x) if 0<=pt.y<self.d.board.winfo_height() else None
+            rect=(L*4)()
+            if not user.ScreenToClient(self.hwnd,C.byref(pt)):return None
+            if not user.GetClientRect(self.hwnd,C.byref(rect)):return None
+            if not (0<=pt.x<rect[2] and 0<=pt.y<rect[3]):return None
+            return next((k for k,(left,right) in getattr(self.d,'columns',{}).items()
+                         if left<=pt.x<right),None)
         def over(this,keys,pt,effect):
             effect[0]=0
-            if self.paths and self.copy:
+            if self.paths and self.copy and not self.closed and self.pending is None:
                 k=target(pt)
-                self.d.paint_guide(pt.x,pt.y,(0,2))
-                self.d.board.update_idletasks()
+                self.hover=(pt.x,pt.y,self.paths)
                 if k in (0,2):effect[0]=1
             return 0
         def drop(this,obj,keys,pt,effect):
             effect[0]=0
             k=target(pt)
-            if k in (0,2) and self.paths and self.copy:
-                self.d.board.after(1,self.d.import_files,self.paths,k)
+            if (not self.closed and self.pending is None and k in (0,2)
+                    and self.paths and self.copy):
+                self.pending=(self.paths,k)
                 effect[0]=1
             return leave(this)
         E=C.POINTER(U)
@@ -77,6 +87,29 @@ class DropTarget:
         except OSError:
             C.windll.ole32.OleUninitialize()
             raise
+
+        self.timer=self.d.board.after(30,self.flush)
+
+    def flush(self):
+        self.timer=None
+        if self.closed:return
+        try:
+            hover=self.hover
+            if hover!=self.drawn:
+                self.drawn=hover
+                if hover is None:
+                    self.d.cancel_drag()
+                else:
+                    from ui_text import tr
+                    x,y,paths=hover
+                    self.d.drop_name=(Path(paths[0]).name or paths[0]) if len(paths)==1 else str(len(paths))+' '+tr('個項目')
+                    self.d.paint_guide(x,y,(0,2))
+            if self.pending is not None:
+                paths,k=self.pending
+                self.pending=None
+                self.d.import_files(paths,k)
+        finally:
+            if not self.closed:self.timer=self.d.board.after(30,self.flush)
 
     def files(self,obj):
         fmt=Format(15,None,1,-1,1)
@@ -99,5 +132,10 @@ class DropTarget:
         finally:C.windll.ole32.ReleaseStgMedium(C.byref(medium))
 
     def close(self):
+        if self.closed:return
+        self.closed=True
+        if self.timer is not None:self.d.board.after_cancel(self.timer)
+        self.pending=self.hover=self.drawn=None
+        self.paths=[]
         try:self.ole.RevokeDragDrop(self.hwnd)
         finally:C.windll.ole32.OleUninitialize()
