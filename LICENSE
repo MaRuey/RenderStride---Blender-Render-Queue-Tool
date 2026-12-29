@@ -1,21 +1,86 @@
-MIT License
+RenderStride Community License 1.0
+Copyright (c) 2026 zmars (MaRuey)
 
-Copyright (c) 2026 zmars
+1. Scope
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This is a source-available license. It covers the original RenderStride
+desktop application, launcher, networking code and related documentation
+that the copyright holder distributes under this license ("Software").
+It applies to both source and executable forms, including the covered
+portions of modified versions.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+This license applies starting with the first revision published by the
+copyright holder with this license. It does not revoke or limit rights
+already granted under MIT or another license. Code separately available
+under MIT may still be used under MIT. References to MIT in older project
+summaries describe the earlier licensing arrangement and do not grant
+MIT rights to new material covered only by this license.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. Permitted use
+
+Subject to these terms, the copyright holder grants you a worldwide,
+non-exclusive, royalty-free license to use, copy, study, modify and
+redistribute the Software for the purposes permitted below.
+
+Individuals and organizations may use the Software privately or in
+business, including on internal render farms. You may charge for creative
+work, rendering services, training, installation and support. You may sell
+or license your rendered output. This license places no restrictions on
+that output. Customers may submit jobs and receive rendered files.
+
+3. Free redistribution
+
+You may share the Software, including forks and modified builds, at no
+charge. Include this entire license and retain all applicable copyright,
+attribution and third-party notices. Identify modified versions as
+unofficial and briefly describe your changes. Pass on the covered
+portions under these terms. Recipients receive their rights directly
+from the copyright holder. Follow the branding rules below.
+
+4. Paid distribution and access
+
+Without separate written permission from the copyright holder, you may
+not sell, rent, license for a fee or otherwise require payment or other
+consideration for a copy of the Software or any substantial portion of
+it, whether original, renamed, repackaged or modified. This includes
+bundling it with a paid product or requiring a purchase, subscription,
+membership, donation or service fee to obtain it.
+
+You may not charge for access to the Software itself as a hosted render
+queue or job-management application. Charging for rendering work is
+permitted under section 2. Optional donations and separately priced
+support are allowed if neither is required to obtain or use the Software.
+
+5. Branding
+
+The RenderStride name, logo and brand assets (including mark.png,
+mark-dark.png and logo.ico) are excluded from the software grant.
+You may display them in the unmodified official application and share
+unaltered official packages with their original branding free of charge.
+For modified distributions, remove the official logos and use a distinct
+product name unless you have separate written permission. You may use
+the name to credit the original project or describe compatibility.
+Do not imply official status, affiliation or endorsement.
+
+6. Separate licenses
+
+The Blender worker (blender_worker.py) is licensed separately under
+GPL-3.0-or-later. See licenses/GPL-3.0.txt. No restrictions in this
+license apply to that worker or limit rights granted by the GPL.
+Third-party software, assets and separately licensed contributions
+remain subject to their own licenses. Retain their required notices.
+Nothing here limits rights that applicable law does not allow the
+copyright holder to restrict.
+
+7. Termination and disclaimer
+
+If you breach these terms, the permissions granted to you under this
+license terminate automatically. This does not terminate the rights of
+other recipients who comply with these terms.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NON-INFRINGEMENT. TO THE EXTENT PERMITTED BY LAW,
+THE AUTHORS AND COPYRIGHT HOLDERS WILL NOT BE LIABLE FOR CLAIMS, DAMAGES
+OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE, WHETHER IN
+CONTRACT, TORT OR OTHERWISE.
