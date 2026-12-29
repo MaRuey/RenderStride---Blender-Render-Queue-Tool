@@ -72,7 +72,7 @@ class TaskViewMixin:
                 x, y, width, height = tree.bbox(row, 'octane')
                 mark = tree.set(row, 'octane')
                 if self.in_octane_box(event, x, y, width, height, tree.octane_box_size):
-                    tree.selection_set(row)
+                    if row not in tree.selection(): tree.selection_set(row)
                     tree.focus(row)
                     toggle_octane()
                     return 'break'
@@ -115,7 +115,7 @@ class TaskViewMixin:
         self.zoom_label = ttk.Label(parent)
         self.zoom_label.pack(side='right', padx=8)
         ttk.Button(parent, text='重設縮放', command=lambda: self.set_list_zoom(1.0)).pack(side='right')
-        ttk.Label(parent, text='Ctrl＋滾輪縮放清單 · 滾輪捲動 · Shift＋滾輪左右捲動', style='Muted.TLabel').pack(side='left')
+        ttk.Label(parent, text='Ctrl／Shift 多選 · Ctrl+A 全選 · Ctrl+Z 復原 · Ctrl+Y 重做', style='Muted.TLabel').pack(side='left')
         self.set_list_zoom(self.__dict__.get('list_zoom', 1.0), save=False)
 
     def set_list_zoom(self, scale, save=True):

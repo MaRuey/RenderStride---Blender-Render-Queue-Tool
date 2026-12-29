@@ -634,5 +634,21 @@
   "配對密鑰限一台裝置，10 分鐘內有效": "Invite one device within 10 minutes",
   "搜尋 Wi-Fi 裝置": "Find Wi-Fi devices",
   "Octane Server 由其他程式啟動，請在本機確認後手動重啟。": "External Octane Server detected. Restart it manually.",
-  "中斷連線": "Disconnect"
+  "中斷連線": "Disconnect",
+  "批次編輯": "Batch edit",
+  "復原": "Undo",
+  "重做": "Redo",
+  "已復原": "Undone",
+  "已重做": "Redone",
+  "執行中或編輯中的任務無法修改。": "Running or currently edited tasks cannot be changed.",
+  "任務狀態已變更，無法復原此操作。": "Task state has changed. This operation cannot be undone or redone.",
+  "任務順序已變更，無法復原此操作。": "Task order has changed. This operation cannot be undone or redone.",
+  "資料夾設定已變更，無法復原此操作。": "Folder settings have changed. This operation cannot be undone or redone.",
+  "只套用勾選欄位；未勾選欄位保持原值。": "Apply checked fields only. Unchecked fields keep their existing values.",
+  "共用輸出資料夾可能造成影格衝突，開始前請執行渲染前檢查。": "A shared output folder may cause frame conflicts. Run preflight before starting.",
+  "現有資料夾": "Existing folder",
+  "重新命名資料夾": "Rename folder",
+  "解散資料夾": "Dissolve folder",
+  "只從清單移除所選任務，保留 .blend 與已輸出圖片。是否繼續？": "Remove selected tasks from the queue? Blend files and rendered images are kept.",
+  "Ctrl／Shift 多選 · Ctrl+A 全選 · Ctrl+Z 復原 · Ctrl+Y 重做": "Ctrl / Shift: multi-select · Ctrl+A: select all · Ctrl+Z: undo · Ctrl+Y: redo"
 }

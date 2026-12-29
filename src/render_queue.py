@@ -21,6 +21,7 @@ from dashboard import Dashboard
 import blender_discovery as discovery
 import preflight
 from task_view import TaskViewMixin
+from queue_edit import QueueEditMixin
 from edition import NETWORK
 from queue_utils import APP_VERSION, atomic_json, PREVIEW_WIDTH, PREVIEW_HEIGHT
 from instance_lock import InstanceLock
@@ -290,7 +291,7 @@ def format_render_settings(data):
     ])
 
 
-class App(TaskViewMixin, tk.Tk):
+class App(QueueEditMixin, TaskViewMixin, tk.Tk):
     def __init__(self, start_in_tray=False):
         if sys.platform == 'win32':
             from windows_tray import set_taskbar_identity
@@ -669,7 +670,7 @@ class App(TaskViewMixin, tk.Tk):
         split.bind('<ButtonRelease-1>', lambda e: self.after_idle(self.save_split),add='+')
         split.bind('<Double-1>', self.reset_split)
         columns = ('name', 'range', 'state', 'octane', 'attempts', 'progress', 'started', 'ended', 'output')
-        self.tree = SmoothTaskTable(table, columns=columns)
+        self.tree = SmoothTaskTable(table, columns=columns, selectmode="extended")
         self.tree.column('#0', width=0, minwidth=0)
         for col, label, width in zip(columns, ['任務', '幀範圍', '狀態', 'Octane', '嘗試', '完成幀', '開始時間', '結束時間', '輸出資料夾'], [190, 110, 170, 80, 80, 100, 165, 165, 300]):
             self.tree.heading(col, text=label); self.tree.column(col, width=width, minwidth=55)
@@ -708,9 +709,9 @@ class App(TaskViewMixin, tk.Tk):
         self.update_action_state()
         if not self.blender.get(): self.status.set('正在尋找 Blender…')
         self.bind('<Control-n>', lambda e: self.add())
-        self.bind('<F2>', lambda e: self.edit() if self.selected() else None)
+        self.install_edit_shortcuts()
         self.bind('<Control-0>', lambda e: self.set_list_zoom(1.0))
-        self.tree.bind('<Delete>', lambda e: self.confirm_remove())
+
 
     def show_network(self):
         if not NETWORK:return
@@ -930,13 +931,13 @@ class App(TaskViewMixin, tk.Tk):
             return 'break'
         row=self.tree.identify_row(event.y)
         if row and row!=':completed':
-            self.tree.selection_set(row)
+            if row not in self.tree.selection(): self.tree.selection_set(row)
             self.tree.focus(row)
             task_popup.local(self,event)
         return 'break'
 
     def confirm_remove(self):
-        if self.selected() and self.ui_message('askyesno', '移除任務', '只從清單移除此任務，保留 .blend 與已輸出圖片。是否繼續？', parent=self): self.remove()
+        if self.selected() and self.ui_message('askyesno', '移除任務', '只從清單移除所選任務，保留 .blend 與已輸出圖片。是否繼續？', parent=self): self.remove()
 
     def show_preflight(self):
         win=self.themed_dialog()
@@ -983,9 +984,15 @@ class App(TaskViewMixin, tk.Tk):
     def update_action_state(self):
         if 'task_buttons' not in self.__dict__: return
         task = self.selected()
-        mutable = task and (not self.current or self.current['id'] != task['id'])
+        jobs = self.selected_tasks()
+        mutable = bool(jobs) and not any((self.current and t['id']==self.current['id']) or t['id'] in self.editing_ids for t in jobs)
+        history=self.history_manager()
         for label, button in self.task_buttons.items():
-            enabled = label == '＋ 新增任務' or (task and (label != '編輯' and label != '略過／恢復' or mutable))
+            if label=='復原': enabled=bool(history.undo_stack)
+            elif label=='重做': enabled=bool(history.redo_stack)
+            elif label=='＋ 新增任務': enabled=True
+            elif label in ('編輯','批次編輯','移除','略過／恢復','↑','↓'): enabled=mutable
+            else: enabled=bool(task)
             button.configure(state='normal' if enabled else 'disabled')
 
         busy = self.current or self.__dict__.get('octane_recovery_pending')
@@ -1122,21 +1129,12 @@ class App(TaskViewMixin, tk.Tk):
         self.show_centered(window)
 
     def toggle_local_octane(self):
-        task = self.selected()
-        if not task:
-            return
-        previous = dict(task)
-        try:
-            message = set_task_octane(task, self.current, task.get('use_octane') is not True)
-        except ValueError as exc:
-            self.status.set(str(exc))
-            return
-        if not self.save():
-            task.clear()
-            task.update(previous)
-            return
-        self.refresh()
-        self.status.set(message)
+        jobs = self.selected_tasks()
+        if not jobs: return
+        enabled = not all(t.get('use_octane') is True for t in jobs)
+        def apply():
+            for t in jobs: set_task_octane(t, self.current, enabled)
+        self.run_command('使用 Octane', apply, [t['id'] for t in jobs])
 
     def request_octane_launch(self, ack):
         if self.__dict__.get('octane_recovery_pending'):
@@ -1448,7 +1446,7 @@ class App(TaskViewMixin, tk.Tk):
         return next((t for t in self.tasks if sel and t['id'] == sel[0]), None)
 
     def export_tasks(self, all_tasks=False):
-        tasks = list(self.tasks) if all_tasks else ([self.selected()] if self.selected() else [])
+        tasks = list(self.tasks) if all_tasks else self.selected_tasks()
         if not tasks:
             self.status.set('沒有可匯出的任務；請先新增或選取任務。')
             return
@@ -1474,9 +1472,7 @@ class App(TaskViewMixin, tk.Tk):
             imported = tasks_from_payload(payload)
             # Validate every item before appending anything. Current tasks,
             # queue state and this machine's preferences remain untouched.
-            self.tasks.extend(imported)
-            self.save()
-            self.refresh()
+            if not self.run_command('匯入設定檔', lambda: self.tasks.extend(imported)): return
             self.status.set(f'已匯入 {len(imported)} 項新任務至清單最後。請確認此電腦的專案／輸出路徑；Blender 路徑沿用本機設定。')
         except (OSError, ValueError, TypeError) as exc:
             self.ui_message('showerror', '匯入失敗', str(exc), parent=self)
@@ -1826,17 +1822,18 @@ class App(TaskViewMixin, tk.Tk):
                 return
             data.update(id=task['id'] if task else uuid.uuid4().hex,
                         status='等待中', count=0, started='', ended='', note='')
-            if task:
-                for key in ('peer_job','peer_session','category'):
-                    if key in task:data[key]=task[key]
-                data['skipped'] = task.get('skipped') is True
-                task.clear()
-                task.update(data)
-            else:
-                if initial and initial.get('drop_lane')==2:data['skipped']=True
-                self.tasks.append(data)
-            self.save()
-            self.refresh()
+            def apply():
+                if task:
+                    for key in ('peer_job', 'peer_session', 'category'):
+                        if key in task: data[key] = task[key]
+                    data['skipped'] = task.get('skipped') is True
+                    task.clear()
+                    task.update(data)
+                else:
+                    if initial and initial.get('drop_lane') == 2: data['skipped'] = True
+                    self.tasks.append(data)
+            if task and not self.mutation_ok(task): return
+            if not self.run_command('編輯' if task else '新增任務', apply): return
             win.destroy()
         def poll_range(data):
             if not win.winfo_exists():
@@ -1865,12 +1862,8 @@ class App(TaskViewMixin, tk.Tk):
                 data['use_octane'] = use_octane.get()
                 if (task and not on_commit and all(data[k]==v for k,v in original_fields.items())
                         and data['use_octane']==bool(task.get('use_octane'))):
-                    old=task['name']
-                    task['name']=data['name'] or Path(task['blend']).stem
-                    if not self.save():
-                        task['name']=old
-                        return
-                    self.refresh()
+                    if not self.mutation_ok(task): return
+                    if not self.run_command('編輯', lambda: task.update(name=data['name'] or Path(task['blend']).stem)): return
                     win.destroy()
                     return
                 for key in ('start', 'end'):
@@ -1938,6 +1931,9 @@ class App(TaskViewMixin, tk.Tk):
 
     def edit(self):
         task = self.selected()
+        if len(self.selected_tasks()) > 1:
+            self.batch_edit()
+            return
         if task and self.mutation_ok(task):
             # Reserve only this draft's row. Other pending jobs can still run.
             self.editing_ids.add(task['id'])
@@ -1947,6 +1943,12 @@ class App(TaskViewMixin, tk.Tk):
                 self.editing_ids.discard(task['id'])
 
     def duplicate(self):
+        jobs = self.selected_tasks()
+        if len(jobs) > 1:
+            copies = tasks_from_payload(task_file_payload(jobs))
+            for t in copies: t['name'] += ' 複本'
+            self.run_command('複製', lambda: self.tasks.extend(copies))
+            return
         source = self.selected()
         if source:
             draft = dict(source, name=source['name']+' 複本')
@@ -1958,35 +1960,29 @@ class App(TaskViewMixin, tk.Tk):
                 self.adding_task = False
 
     def move(self, delta):
-        if self.selected():
-            i = self.tasks.index(self.selected())
-            j = max(0, min(len(self.tasks)-1, i+delta))
-            self.tasks[i], self.tasks[j] = self.tasks[j], self.tasks[i]
-            self.save()
-            self.refresh()
+        jobs = self.selected_tasks()
+        ids = {t['id'] for t in jobs}
+        def apply():
+            indices = range(1, len(self.tasks)) if delta < 0 else range(len(self.tasks)-2, -1, -1)
+            for i in indices:
+                j = i + (-1 if delta < 0 else 1)
+                if self.tasks[i]['id'] in ids and self.tasks[j]['id'] not in ids:
+                    self.tasks[i], self.tasks[j] = self.tasks[j], self.tasks[i]
+        if jobs: self.run_command('調整任務順序', apply, ids)
 
     def remove(self):
-        task = self.selected()
-        if task and self.mutation_ok(task):
-            self.tasks.remove(task)
-            self.save()
-            self.refresh()
+        jobs = self.selected_tasks()
+        ids = {t['id'] for t in jobs}
+        if jobs: self.run_command('移除任務', lambda: self.tasks.__setitem__(slice(None),
+                                  [t for t in self.tasks if t['id'] not in ids]), ids)
 
     def toggle_skip(self):
-        task = self.selected()
-        if not task:
-            return
-        skipped = task.get('skipped') is True
-        try:
-            message = set_task_skipped(task, self.current, not skipped)
-        except ValueError as exc:
-            self.status.set(str(exc))
-            return
-        if not self.save():
-            task['skipped'] = skipped
-            return
-        self.refresh()
-        self.status.set(message)
+        jobs = self.selected_tasks()
+        if not jobs: return
+        skipped = not all(t.get('skipped') is True for t in jobs)
+        def apply():
+            for t in jobs: set_task_skipped(t, self.current, skipped)
+        self.run_command('略過／恢復', apply, [t['id'] for t in jobs])
 
     def reset(self):
         self.queue_selected()

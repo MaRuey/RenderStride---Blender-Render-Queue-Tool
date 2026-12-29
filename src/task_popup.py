@@ -108,8 +108,9 @@ class TaskPopup:
 def local(app,e):
     t=app.selected()
     if not t:return
-    mutable=not app.current or t['id']!=app.current['id']
-    items=[('編輯',app.edit if mutable else None,'F2','✎'),('複製',app.duplicate,'','⧉'),
+    jobs=app.selected_tasks()
+    mutable=not any(app.current and job['id']==app.current['id'] for job in jobs)
+    items=[('復原',app.undo,'','↶'),('重做',app.redo,'','↷'),None,('編輯',app.edit if mutable else None,'F2','✎'),('複製',app.duplicate,'','⧉'),
            ('任務資料夾',lambda:app.dashboard.folder_editor(t),'','▤'),('略過／恢復',app.toggle_skip if mutable else None,'','↷'),None,
            ('開啟原始檔',app.open_blend,'','↗'),('來源資料夾',app.open_source_folder,'',''),
            ('輸出資料夾',app.open_output,'',''),None,

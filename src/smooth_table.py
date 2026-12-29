@@ -32,6 +32,8 @@ def rounded(source,width,height):
 class SmoothTaskTable(ttk.Frame):
     def __init__(self, master, columns=(), **kwargs):
         self._style = kwargs.pop('style', 'Local.Treeview')
+        self.extended = kwargs.get('selectmode') == 'extended'
+        self._anchor = None
         for key in ('show', 'selectmode', 'height'):
             kwargs.pop(key, None)
         super().__init__(master, **kwargs)
@@ -296,7 +298,29 @@ class SmoothTaskTable(ttk.Frame):
             return 'break'
         item = self.identify_row(event.y)
         self.pressed_row=item
-        if item: self._focus = item; self.selection_set(item)
+        if item:
+            self._focus = item
+            self.select_click(item, getattr(event, 'state', 0))
+
+    def select_click(self, item, state=0, rows=None):
+        if rows is None:
+            self._layout()
+            rows = [k for k in self._flat if k not in self.headers]
+        if not self.extended:
+            self.selection_set(item)
+        elif state & 1 and self._anchor in rows and item in rows:
+            a, b = sorted((rows.index(self._anchor), rows.index(item)))
+            selected = set(self._selection) if state & 4 else set()
+            selected.update(rows[a:b+1])
+            self.selection_set([k for k in rows if k in selected])
+        elif state & 4:
+            selected = set(self._selection)
+            selected.symmetric_difference_update([item])
+            self.selection_set([k for k in rows if k in selected])
+            self._anchor = item
+        else:
+            if item not in self._selection: self.selection_set(item)
+            self._anchor = item
 
     def _fold(self, is_open):
         if self._focus and self._items[self._focus]['children']:

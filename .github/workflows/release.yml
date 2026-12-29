@@ -32,11 +32,11 @@ jobs:
       - name: Install packaging dependencies
         run: |
           python -m pip install --only-binary=:all: -r scripts/requirements-build.txt
-      - name: Test pairing and file transfers
+      - name: Test queue editing, pairing and file transfers
         shell: pwsh
         run: |
           $env:PYTHONPATH = "$PWD\src;$PWD\tests"
-          python -m unittest test_pairing test_network.Transfer
+          python -m unittest test_commands test_edit_ui test_pairing test_network.Transfer
       - name: Build and smoke-test the extracted ZIP
         run: python scripts/build_release.py
       - uses: actions/upload-artifact@v7

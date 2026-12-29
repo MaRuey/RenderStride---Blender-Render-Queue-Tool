@@ -139,7 +139,7 @@ class Dashboard:
 
         ttk.Button(tools,text='渲染前檢查',command=a.show_preflight,style='Tool.TButton',width=0).pack(side='left')
         self.action_buttons=[]
-        for text,action in [('編輯',a.edit),('複製',a.duplicate),('↑',lambda:a.move(-1)),('↓',lambda:a.move(1)),
+        for text,action in [('復原',a.undo),('重做',a.redo),('批次編輯',a.batch_edit),('編輯',a.edit),('複製',a.duplicate),('↑',lambda:a.move(-1)),('↓',lambda:a.move(1)),
                 ('略過／恢復',a.toggle_skip),('來源資料夾',a.open_source_folder),('輸出資料夾',a.open_output),('續算／補幀',a.reset),('從頭重排',a.confirm_restart),
                 ('開啟原始檔',a.open_blend),('檢查設定',lambda:a.inspect_render_settings(a.selected()) if a.selected() else None),
                 ('日誌',a.open_log),('移除',a.confirm_remove)]:
@@ -194,7 +194,7 @@ class Dashboard:
         self.board.bind('<Button-3>', lambda e:self.pick(e, menu=True))
         for key,delta in [('Up',-1),('Down',1),('Prior',-1),('Next',1)]:
             self.board.bind('<'+key+'>', lambda e,d=delta: self.scroll_to('scroll',d,'pages' if e.keysym in ('Prior','Next') else 'units'))
-        self.board.bind('<Delete>', lambda e:self.app.confirm_remove())
+
         self.board.bind('<Motion>', self.hover_image)
         self.board.bind('<Leave>',lambda e:self.hover_image())
         self.app.local_tab.bind('<Configure>', self.resize)
@@ -333,8 +333,8 @@ class Dashboard:
         tree.lanes={t['id']:lane(t) for t in self.app.tasks}
         tree.palette=(self.colors,self.tints)
         tree._schedule()
-        if tree.selection() and tree.selection()[0] not in keys and tree.selection()[0]!=':completed':
-            tree.selection_set(())
+        selected=tuple(k for k in tree.selection() if k in keys or k==':completed')
+        if selected!=tree.selection(): tree.selection_set(selected)
         self.arrange_tools()
         self.draw_nav()
         self.draw_stats()
@@ -550,6 +550,19 @@ class Dashboard:
         target=tk.StringVar(win,'' if folder is AUTO_DONE else folder or (task or {}).get('category',''))
         entry=ttk.Combobox(bar,textvariable=target,values=names)
         entry.pack(side='left',fill='x',expand=True)
+        manager=ttk.Frame(root)
+        manager.pack(fill='x',pady=(0,8))
+        ttk.Label(manager,text='現有資料夾').pack(side='left',padx=(0,8))
+        source=tk.StringVar(win,folder if isinstance(folder,str) else (task or {}).get('category',''))
+        ttk.Combobox(manager,textvariable=source,values=names,state='readonly',width=20).pack(side='left')
+        def manage(clear=False):
+            name=target.get().strip()
+            if not clear and not name:
+                notice.configure(text='請勾選任務並填寫名稱');return
+            if self.manage_folder(source.get(),'' if clear else name):win.destroy()
+            else:notice.configure(text=a.status.get())
+        ttk.Button(manager,text='重新命名資料夾',command=manage).pack(side='left',padx=5)
+        ttk.Button(manager,text='解散資料夾',command=lambda:manage(True)).pack(side='left')
         colors=ttk.Frame(root)
         colors.pack(fill='x',pady=(0,10))
         ttk.Label(colors,text='資料夾底色').pack(side='left',padx=(0,10))
@@ -575,7 +588,8 @@ class Dashboard:
         target.trace_add('write',load_color)
         load_color()
         jobs={t['id']:t for t in a.tasks}
-        marked={k for k,t in jobs.items() if t is task or (folder and self.category(t)==folder)}
+        marked={k for k,t in jobs.items() if t is task or (folder and self.category(t)==folder)
+                or (not folder and k in a.tree.selection())}
         foot=ttk.Frame(root)
         foot.pack(side='bottom',fill='x',pady=(10,0))
         notice=ttk.Label(foot,style='Muted.TLabel')
@@ -608,14 +622,12 @@ class Dashboard:
             if not builtin and (not marked or (not clear and not name)):
                 notice.configure(text='請勾選任務並填寫名稱')
                 return
-            previous=a.folder_colors.copy()
-            if not clear:
-                a.folder_colors[self.folder_key(AUTO_DONE if builtin else name)]=pick.get()
-            if self.assign(set() if builtin else marked,'' if clear else name):
+            color_key=self.folder_key(AUTO_DONE if builtin else name)
+            if self.assign(set() if builtin else marked,'' if clear else name,
+                           None if clear else {color_key:pick.get()}):
                 win.destroy()
             else:
-                a.folder_colors=previous
-                notice.configure(text='無法儲存佇列')
+                notice.configure(text=a.status.get())
         table.body.bind('<Button-1>',lambda e:toggle(table.identify_row(e.y)),add='+')
         table.body.bind('<space>',lambda e:toggle(table.focus()))
         ttk.Button(foot,text='套用',style='Primary.TButton',command=apply).pack(side='right')
@@ -628,18 +640,32 @@ class Dashboard:
         if task:table.see(task['id'])
         return win
 
-    def assign(self,ids,name):
-        rows=[(t,t.get('category')) for t in self.app.tasks if t['id'] in ids]
-        for t,_ in rows:
-            if name:t['category']=name
-            else:t.pop('category',None)
-        if not self.app.save():
-            for t,old in rows:
-                if old:t['category']=old
-                else:t.pop('category',None)
+    def assign(self,ids,name,colors=None):
+        rows=[t for t in self.app.tasks if t['id'] in ids]
+        if len(rows)!=len(ids):
+            self.app.status.set('任務狀態已變更，無法復原此操作。')
             return False
-        self.app.refresh()
-        return True
+        def apply():
+            for t in rows:
+                if name:t['category']=name
+                else:t.pop('category',None)
+            if colors:self.app.folder_colors.update(colors)
+        return self.app.run_command('任務資料夾',apply,ids)
+
+    def manage_folder(self,source,target):
+        source,target=source.strip(),target.strip()
+        if not source or source==target:return False
+        a=self.app
+        jobs=[t for t in a.tasks if t.get('category')==source]
+        if not jobs:return False
+        def apply():
+            for t in jobs:
+                if target:t['category']=target
+                else:t.pop('category',None)
+            color=a.folder_colors.pop(self.folder_key(source),None)
+            if color is not None and target:
+                a.folder_colors.setdefault(self.folder_key(target),color)
+        return a.run_command('重新命名資料夾' if target else '解散資料夾',apply,[t['id'] for t in jobs])
 
     def fraction(self,scope,name):
         if scope=='list' and name is AUTO_DONE and (scope,name) not in self.animations:
@@ -954,6 +980,11 @@ class Dashboard:
     def release(self,e):
         drag,guide=self.drag,self.guide
         self.cancel_drag()
+        if drag and guide:
+            folder=self.folder_at(e)
+            if folder and folder[1] is not AUTO_DONE:
+                self.assign({t['id'] for t in self.app.selected_tasks()},folder[1])
+                return
         if drag and not guide:
             t,x,y,k=drag
             start=self.thumbnail_at(x,y)
@@ -972,23 +1003,9 @@ class Dashboard:
 
     def reposition(self,t,anchor,after,k):
         a=self.app
-        if t is anchor or t not in a.tasks or t is a.current or t['id'] in a.editing_ids:return
-        if anchor is not None and anchor not in a.tasks:return
-        before=a.tasks[:]
-        old=dict(t)
-        if lane(t)!=k:
-            if {lane(t),k}!={0,2}:return
-            t['skipped']=k==2
-            if k==0 and t['status'] not in ('等待中','等待重試'):
-                t.update(status='等待中',resume=True,retry_at=0,attempts=0)
-        a.tasks.remove(t)
-        pos=a.tasks.index(anchor)+int(after) if anchor is not None else len(a.tasks)
-        a.tasks.insert(pos,t)
-        if not a.save():
-            a.tasks[:]=before
-            t.clear()
-            t.update(old)
-        a.refresh()
+        jobs=a.selected_tasks() if t['id'] in a.tree.selection() else [t]
+        try: a.move_tasks(jobs,anchor,after,k)
+        except ValueError as exc: a.status.set(str(exc))
 
     def reset_drag(self,e=None):
         self.preview.hide()
@@ -1025,6 +1042,10 @@ class Dashboard:
         self.reset_drag()
         if not drag or abs(drag[1]-e.y)<5:return
         anchor=next((t for t in self.app.tasks if t['id']==tree.identify_row(e.y)),None)
+        folder=tree.folder_at(e.y)
+        if folder is not None and folder is not AUTO_DONE:
+            self.assign({t['id'] for t in self.app.selected_tasks()},folder)
+            return
         if anchor:
             _,y,_,h=tree.bbox(anchor['id'])
             self.reposition(drag[0],anchor,e.y>y+h/2,lane(drag[0]))
@@ -1078,7 +1099,11 @@ class Dashboard:
         a = self.app
         same = t and self.app.tree.selection() == (t['id'],)
         self.board.focus_set()
-        a.tree.selection_set(t['id'] if t else ())
+        if t:
+            rows=[job['id'] for k in self.visible() for job in self.groups[k]]
+            if not (menu and t['id'] in a.tree.selection()) and not edit:
+                a.tree.select_click(t['id'],getattr(e,'state',0),rows)
+        else: a.tree.selection_set(())
         if not t:
             return
         a.tree.focus(t['id'])

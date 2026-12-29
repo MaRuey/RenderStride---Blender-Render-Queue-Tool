@@ -361,12 +361,8 @@ class FolderPicker:
         try:
             jobs=a.make_folder_jobs(self.drafts)
             for job in jobs:job.update(skipped=self.skipped,note='')
-            a.tasks.extend(jobs)
-            try:
-                if not a.save():raise ValueError(tr('無法儲存佇列'))
-            except Exception:
-                del a.tasks[-len(jobs):]
-                raise
+            if not a.run_command('匯入資料夾',lambda:a.tasks.extend(jobs)):
+                raise ValueError(a.status.get())
         except Exception as exc:
             self.lock(False)
             self.message.configure(text=str(exc))

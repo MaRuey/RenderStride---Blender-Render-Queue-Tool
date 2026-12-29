@@ -15,13 +15,13 @@
 
 [**Quick guide · English**](WIFI.en.md) · [**操作教學 · 繁體中文**](WIFI.zh-TW.md)
 
-**1.4.1** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
+**1.5.0** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
 
 ## Download / 下載
 
 [**Download RenderStride for Windows x64 · 下載 Windows 免安裝版**](https://github.com/MaRuey/RenderStride---Blender-Render-Queue-Tool/releases)
 
-1. Under **Assets**, download `RenderStride-1.4.1-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
+1. Under **Assets**, download `RenderStride-1.5.0-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
 2. Extract the entire ZIP and open `RenderStride.exe`. 完整解壓，保留 `runtime/` 和 `image/`，雙擊 `RenderStride.exe`。
 3. Select `blender.exe` in Settings. Python is included. 請另行安裝 Blender，並在設定中選擇 `blender.exe`，免安裝版已內建 Python。
 
@@ -83,6 +83,22 @@ RenderStride 是 Windows 版 Blender 渲染排程工具。可以在本機排多�
 3. 確認 Blender 路徑，加入專案，選擇新的輸出資料夾，先試算 1–3 幀。
 4. 多機操作請看[區域網路設定與分幀指南](WIFI.zh-TW.md)。目前採平均分幀，各台需分別啟動佇列，輸出也需自行整合。
 
+
+## 1.5.0 updates / 更新
+
+- Ctrl-click to select several tasks; Shift-click selects a range in both board and list views. Ctrl+A selects the current view’s filtered tasks.
+- **Batch edit** applies only checked fields: frame range, output folder, Octane and task folder. Changing render settings requeues the task and protects existing outputs. Run preflight before starting, especially when sharing output folders.
+- Edit, duplicate, remove, skip/restore, export, move and drag selected tasks together. Drag onto a folder heading to assign the selection. Other task detail/render actions use the first selected task.
+- **Undo / Redo** (Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z) stores up to 100 queue edits during this session, including add/import and folder colors. Text fields retain their native shortcuts. History resets when the app closes.
+- Folder management starts with the current selection and supports rename/merge and dissolve. These operations organize the queue without moving files.
+- Batch changes validate the whole selection and roll back if saving fails. Running/edited tasks are protected. Undo refuses conflicting changes and never rewinds render progress. Render controls, remote operations and output files are outside local undo history. Networking remains experimental; the protocol and task-file format are unchanged.
+
+- 看板與清單均支援 Ctrl 點選多選、Shift 範圍選取；Ctrl+A 選取目前檢視的篩選結果。
+- **批次編輯**只套用勾選欄位：幀範圍、輸出資料夾、Octane、任務資料夾。變更渲染設定後重新排入並保護既有輸出；共用輸出位置時請先執行渲染前檢查。
+- 選取多項後可批次編輯、複製、移除、略過／恢復、匯出、排序與拖曳；拖到資料夾標題可批次歸類。其他任務詳情與渲染操作使用第一個選取項目。
+- **復原／重做**支援 Ctrl+Z、Ctrl+Y 或 Ctrl+Shift+Z，保留本次工作階段最近 100 筆編輯，包含新增、匯入與資料夾配色。文字欄位保留原生快捷鍵；關閉程式後清除歷史。
+- 資料夾管理預先勾選目前選取任務，可重新命名、合併及解散，不會移動實際檔案。
+- 整批先驗證，存檔失敗則回復；保護執行中／編輯中任務，復原遇到資料衝突會拒絕，不回捲渲染進度。渲染啟停、遠端操作與輸出檔不屬於本機復原範圍。網路功能維持實驗性，沿用既有通訊協定與任務檔格式。
 
 ## 1.4.1 updates / 更新
 
