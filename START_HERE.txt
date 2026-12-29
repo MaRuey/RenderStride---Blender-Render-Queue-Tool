@@ -3,4 +3,4 @@
 Windows x64。備份舊佇列並退出，完整解壓到新資料夾。
 安裝 Blender 及 Python 3.12，含 Tcl/Tk 與 py launcher。
 在兩台電腦先執行 py -3 -m pip install cryptography Pillow，再閱讀 WIFI.zh-TW.md。
-以 RenderStride.exe 啟動。此測試包未簽章。不要停用 Windows 安全防護。純腳本版可用 py -3 render_queue.py。詳見 README.md、NOTICE.md。
+以 RenderStride.exe 啟動。此測試包未簽章。不要停用 Windows 安全防護。純腳本版可用 py -3 render_queue.py。詳見 README.md、LICENSE、NOTICE.md。

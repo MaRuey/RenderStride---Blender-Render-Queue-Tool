@@ -12,8 +12,8 @@ def about(app):
     from queue_utils import APP_VERSION
     ttk.Label(f,image=app.dashboard.brand_icons[app.ui_theme]).pack(anchor='w')
     ttk.Label(f,text='RenderStride  '+APP_VERSION,font=(app.faces[1],-21)).pack(anchor='w',pady=8)
-    zh=('AI 協作開發   ·   © 2026 zmars / MaRuey\n\n主程式採 MIT 授權，Blender Worker 採 GPL-3.0-or-later。品牌、標誌與圖示保留權利。\n\n軟體按現狀提供，在法律允許範圍內不提供任何明示或默示擔保，亦不對因使用本軟體造成的損失負責。請先備份專案並自行評估使用風險。\n\nOctane 由使用者自行安裝及取得適用授權，本工具僅協助排程。')
-    en=('Developed with AI assistance   ·   © 2026 zmars / MaRuey\n\nDesktop application under MIT. Blender Worker under GPL-3.0-or-later. Brand and icon rights reserved.\n\nProvided as is, without warranty or liability for loss to the extent permitted by law. Back up projects and assess risks before use.\n\nOctane requires your own installation and appropriate license. RenderStride only schedules jobs.')
+    zh=('AI 協作開發   ·   © 2026 zmars / MaRuey\n\n主程式採 RenderStride Community License 1.0（詳見 LICENSE）。Blender Worker 採 GPL-3.0-or-later。品牌、標誌與圖示保留權利。\n\n軟體按現狀提供，在法律允許範圍內不提供任何明示或默示擔保，亦不對因使用本軟體造成的損失負責。請先備份專案並自行評估使用風險。\n\nOctane 由使用者自行安裝及取得適用授權，本工具僅協助排程。')
+    en=('Developed with AI assistance   ·   © 2026 zmars / MaRuey\n\nDesktop application under RenderStride Community License 1.0 (see LICENSE). Blender Worker under GPL-3.0-or-later. Brand and icon rights reserved.\n\nProvided as is, without warranty or liability for loss to the extent permitted by law. Back up projects and assess risks before use.\n\nOctane requires your own installation and appropriate license. RenderStride only schedules jobs.')
     ttk.Label(f,text=en if language()=='en' else zh,wraplength=450,justify='left',localize=False).pack(anchor='w')
     ttk.Button(f,text='github.com/MaRuey  ↗',command=lambda:webbrowser.open('https://github.com/MaRuey'),style='Tool.TButton').pack(anchor='w',pady=10)
     w.bind('<Escape>',lambda e:w.destroy())

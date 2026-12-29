@@ -107,4 +107,10 @@ The desktop entry point is [render_queue.py](render_queue.py). [blender_worker.p
 
 Developed by [MaRuey](https://github.com/MaRuey) with AI assistance.
 
-The desktop and network code use the [MIT License](LICENSE). The Blender worker uses [GPL-3.0-or-later](licenses/GPL-3.0.txt). See [NOTICE.md](NOTICE.md) for branding restrictions, third-party software, and warranty terms.
+The desktop app, launcher, networking code and accompanying documentation are source-available under the [RenderStride Community License 1.0](LICENSE).
+
+- **Commercial use** is allowed. You can run an internal render farm, charge for rendering services and sell rendered output.
+- **Free redistribution** requires the full license and applicable notices. For modified distributions, identify the build as unofficial, describe your changes and follow the branding rules in section 5.
+- **Paid distribution or paid access** to the queue itself requires separate written permission. This includes bundling the software with a paid product.
+
+The [Blender worker](src/blender_worker.py) is separately licensed under [GPL-3.0-or-later](licenses/GPL-3.0.txt). See [NOTICE.md](NOTICE.md) for branding, prior licenses, third-party software and warranty terms.
