@@ -6,10 +6,6 @@
 
 **拖曳就能排程。** 把 `.blend` 拖到「等待中」，按「儲存任務」再按「開始佇列」。一次拖入整個資料夾也可以。
 
-![RenderStride overview with queued, skipped, rendering and completed jobs](image/overview.png)
-
-*Demo queue with sample data · 示範畫面使用模擬排程。*
-
 > **Experimental network features · 網路協作為實驗性功能**
 > Use trusted projects on a private LAN. Test a few frames first. 請在可信任的區網內先用少量影格測試。
 
@@ -27,12 +23,37 @@
 
 **Source code** ZIPs require a separate Python installation. GitHub 自動產生的原始碼 ZIP 需要另裝 Python。
 
-## What you can do
+## Features / 功能特色
 
-- **Organize a queue.** Drop in `.blend` files, set frame ranges and output folders, reorder jobs, or schedule a start time.
-- **Monitor renders.** Switch between board and list views, inspect logs, preview image sequences, and repair missing frames.
-- **Send a project.** Choose a paired computer and transfer a project folder, or use a shared project path.
-- **Split an animation.** Divide a frame range evenly across the local computer and paired receivers. Each computer renders complete frames.
+### Drag, drop, queue / 拖曳就能建立任務
+
+Drop a `.blend` file onto **Waiting**, review its frame range and output folder, then click **Save task**. Drop an entire folder to add several projects, and press **Start queue** when you are ready.
+
+把 `.blend` 檔案拖到「等待中」，確認幀範圍與輸出資料夾後按「儲存任務」。也能拖入整個資料夾，一次加入多個專案；準備好後按「開始佇列」。
+
+![Drag a Blender project into RenderStride and save it as a queued task / 拖曳 Blender 專案並儲存為排程任務](image/features/drag-and-drop.gif)
+
+### Preview the sequence / 直接播放渲染序列
+
+Click a task’s thumbnail to open its image sequence. Play or pause, scrub through frames, adjust playback FPS, and zoom in to inspect the result without opening another application.
+
+點選任務縮圖即可開啟圖片序列預覽。直接播放、暫停、拖曳時間軸，調整播放 FPS，或放大檢查畫面，不必切換到其他軟體。
+
+![Open a rendered image sequence and play it in the built-in preview / 使用內建預覽播放渲染完成的圖片序列](image/features/sequence-preview.gif)
+
+### Keep every task in view / 任務進度一目了然
+
+Switch between **Board** and **Task list** to see status, frame ranges, completed frames and output paths. Use task folders, search and filters to organize projects; multi-select tasks to batch edit or reorder them, with Undo / Redo for queue edits.
+
+切換「任務看板」與「詳細清單」，查看狀態、幀範圍、完成幀數及輸出位置。透過任務資料夾、搜尋與篩選整理專案；多選後可批次編輯或調整順序，佇列編輯也支援復原／重做。
+
+![RenderStride task list showing completed jobs, frame counts and output paths / 清楚呈現任務狀態、完成幀數與輸出位置的詳細清單](image/features/task-layout.png)
+
+### Render across your LAN (Experimental) / 區網多機渲染（實驗性）
+
+Send a project folder to a paired computer, use a shared project path, or divide an animation’s frame range across the local computer and paired receivers. Each computer renders complete frames.
+
+將專案資料夾傳給已配對電腦、使用共用專案路徑，或把動畫幀範圍分配給本機與多台接收端；每台電腦各自渲染完整影格。
 
 For example, splitting frames 1–100 across three computers gives the following assignments.
 
