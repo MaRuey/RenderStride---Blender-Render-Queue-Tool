@@ -15,13 +15,13 @@
 
 [**Quick guide · English**](WIFI.en.md) · [**操作教學 · 繁體中文**](WIFI.zh-TW.md)
 
-**1.4.0** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
+**1.4.1** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
 
 ## Download / 下載
 
 [**Download RenderStride for Windows x64 · 下載 Windows 免安裝版**](https://github.com/MaRuey/RenderStride---Blender-Render-Queue-Tool/releases)
 
-1. Under **Assets**, download `RenderStride-1.4.0-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
+1. Under **Assets**, download `RenderStride-1.4.1-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
 2. Extract the entire ZIP and open `RenderStride.exe`. 完整解壓，保留 `runtime/` 和 `image/`，雙擊 `RenderStride.exe`。
 3. Select `blender.exe` in Settings. Python is included. 請另行安裝 Blender，並在設定中選擇 `blender.exe`，免安裝版已內建 Python。
 
@@ -83,6 +83,12 @@ RenderStride 是 Windows 版 Blender 渲染排程工具。可以在本機排多�
 3. 確認 Blender 路徑，加入專案，選擇新的輸出資料夾，先試算 1–3 幀。
 4. 多機操作請看[區域網路設定與分幀指南](WIFI.zh-TW.md)。目前採平均分幀，各台需分別啟動佇列，輸出也需自行整合。
 
+
+## 1.4.1 updates / 更新
+
+The desktop app now ships under the [RenderStride Community License 1.0](LICENSE). The About dialog and notices reflect the change. Earlier MIT grants and the Blender worker’s GPL license remain in effect.
+
+主程式改採 RenderStride Community License 1.0，同步更新「關於」及授權說明。既有 MIT 授權與 Blender Worker 的 GPL 授權維持有效。
 
 ## 1.4.0 updates / 更新
 

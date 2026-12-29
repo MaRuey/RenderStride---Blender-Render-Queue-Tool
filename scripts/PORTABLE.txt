@@ -9,3 +9,7 @@ This portable build is unsigned. See WIFI.en.md for the quick guide.
 已內建 Python。Blender 需另行安裝，請在設定選擇 blender.exe。
 Steam 版請勿選 blender-launcher.exe。網路協作為實驗性功能，僅限可信任的私人區網與專案。
 本版本未簽章。繁體中文教學請看 WIFI.zh-TW.md。
+
+Desktop app / 主程式 — RenderStride Community License 1.0 (LICENSE)
+Blender worker — GPL-3.0-or-later (licenses/GPL-3.0.txt)
+See NOTICE.md for branding and third-party notices. 品牌及第三方授權說明請見 NOTICE.md。

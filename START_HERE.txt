@@ -1,4 +1,4 @@
-﻿RenderStride Network  1.4.0  ·  Experimental networking / 網路協作為實驗性功能
+﻿RenderStride Network  1.4.1  ·  Experimental networking / 網路協作為實驗性功能
 
 Windows x64。備份舊佇列並退出，完整解壓到新資料夾。
 安裝 Blender 及 Python 3.12，含 Tcl/Tk 與 py launcher。
