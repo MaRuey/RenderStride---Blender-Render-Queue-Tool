@@ -11,13 +11,13 @@
 
 [**Quick guide · English**](WIFI.en.md) · [**操作教學 · 繁體中文**](WIFI.zh-TW.md)
 
-**1.5.0** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
+**1.6.0** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
 
 ## Download / 下載
 
 [**Download RenderStride for Windows x64 · 下載 Windows 免安裝版**](https://github.com/MaRuey/RenderStride---Blender-Render-Queue-Tool/releases)
 
-1. Under **Assets**, download `RenderStride-1.5.0-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
+1. Under **Assets**, download `RenderStride-1.6.0-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
 2. Extract the entire ZIP and open `RenderStride.exe`. 完整解壓，保留 `runtime/` 和 `image/`，雙擊 `RenderStride.exe`。
 3. Select `blender.exe` in Settings. Python is included. 請另行安裝 Blender，並在設定中選擇 `blender.exe`，免安裝版已內建 Python。
 
@@ -92,7 +92,7 @@ Each receiver accepts one controller at a time. A session allows up to 20 GiB of
 
 - Use trusted private networks and trusted projects only. Keep the ports off the public internet. Blender runs with your account permissions. Remote rendering disables script auto-execution, but Blender is not sandboxed.
 - Local CMD runs immediately when you press Enter or Run. The remote interface exposes only approved application operations. Remote logs are read-only.
-- Frame allocation is static. Automatic load balancing, reassignment after disconnects, output merging, and built-in internet relaying are unavailable.
+- Remote overview statistics are snapshots of active tasks; the top summary remains local. Frame allocation is static. Automatic load balancing, reassignment after disconnects, output merging, and built-in internet relaying are unavailable.
 - The three-node workflow was tested on one computer using loopback. Physical multi-PC and Octane workflows still need validation.
 
 ## 繁體中文快速入門
@@ -105,23 +105,35 @@ RenderStride 是 Windows 版 Blender 渲染排程工具。可以在本機排多�
 4. 多機操作請看[區域網路設定與分幀指南](WIFI.zh-TW.md)。目前採平均分幀，各台需分別啟動佇列，輸出也需自行整合。
 
 
-## 1.5.0 updates / 更新
+## 1.6.0 updates / 更新
 
-- Ctrl-click to select several tasks; Shift-click selects a range in both board and list views. Ctrl+A selects the current view’s filtered tasks.
-- **Batch edit** applies only checked fields: frame range, output folder, Octane and task folder. Changing render settings requeues the task and protects existing outputs. Run preflight before starting, especially when sharing output folders.
-- Edit, duplicate, remove, skip/restore, export, move and drag selected tasks together. Drag onto a folder heading to assign the selection. Other task detail/render actions use the first selected task.
-- **Undo / Redo** (Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z) stores up to 100 queue edits during this session, including add/import and folder colors. Text fields retain their native shortcuts. History resets when the app closes.
-- Folder management starts with the current selection and supports rename/merge and dissolve. These operations organize the queue without moving files.
-- Batch changes validate the whole selection and roll back if saving fails. Running/edited tasks are protected. Undo refuses conflicting changes and never rewinds render progress. Render controls, remote operations and output files are outside local undo history. Networking remains experimental; the protocol and task-file format are unchanged.
+- Context menus follow the clicked monitor, including negative desktop coordinates; long menus scroll inside the work area.
+- Double-click a completed task to open its output folder. Other editable tasks open settings; thumbnails open sequence preview. Both views show bilingual interaction hints.
+- Rendering cards and task lists show **Avg. s/frame** and **ETA**. Measurements use completed frames from the current attempt; ETA excludes first-frame warm-up, uses a bounded recent window with outlier trimming and smoothing, and waits for three post-warm-up samples. It stops when progress is uncertain; it is still an estimate for changing scene complexity.
+- First written PNG/JPEG/WebP frames can supply thumbnails while rendering. Open sequence previews grow as more completed frames arrive. Other image formats depend on decoder support; Blender-based thumbnail conversion waits until idle.
+- Network tasks now have a board using the overview’s renderer and a matching detailed list. All connected receivers are monitored independently, including while the network window is hidden; overview cards and list rows identify the computer and stale/disconnected data. Overview summary statistics remain local to avoid mixing local queue totals with changing remote snapshots.
+- Remote sequence preview requires control permission and a task assigned to this session. It transfers bounded proxies, not original outputs: up to 640 px, the first 4,096 completed frames, a 64 MiB / 512-file disk cache, and a bounded viewer memory cache. Unrelated current tasks are status-only when control is permitted. Older peers can still report status; new preview/metrics features require 1.6.0 on the receiver.
+- Before network dispatch, a bilingual confirmation reminds you to use Blender **File → External Data → Pack Resources**, save the `.blend`, and collect external caches/videos in the project folder. RenderStride does not pack resources automatically.
+- Windows portable builds now carry **RenderStride** executable description, product name and version metadata for Task Manager. Source launches still run as Python; Blender render processes remain `blender.exe`.
+- Automatic `.rs-backup-*` creation is removed. Existing outputs require **Overwrite**, **New folder**, or **Cancel**. Resume keeps readable frames and only replaces damaged frames after consent. New folder renders the full selected range without changing old images. Overwriting is permanent and outside Undo; old backup folders are left untouched.
 
-- 看板與清單均支援 Ctrl 點選多選、Shift 範圍選取；Ctrl+A 選取目前檢視的篩選結果。
-- **批次編輯**只套用勾選欄位：幀範圍、輸出資料夾、Octane、任務資料夾。變更渲染設定後重新排入並保護既有輸出；共用輸出位置時請先執行渲染前檢查。
-- 選取多項後可批次編輯、複製、移除、略過／恢復、匯出、排序與拖曳；拖到資料夾標題可批次歸類。其他任務詳情與渲染操作使用第一個選取項目。
-- **復原／重做**支援 Ctrl+Z、Ctrl+Y 或 Ctrl+Shift+Z，保留本次工作階段最近 100 筆編輯，包含新增、匯入與資料夾配色。文字欄位保留原生快捷鍵；關閉程式後清除歷史。
-- 資料夾管理預先勾選目前選取任務，可重新命名、合併及解散，不會移動實際檔案。
-- 整批先驗證，存檔失敗則回復；保護執行中／編輯中任務，復原遇到資料衝突會拒絕，不回捲渲染進度。渲染啟停、遠端操作與輸出檔不屬於本機復原範圍。網路功能維持實驗性，沿用既有通訊協定與任務檔格式。
+- 多螢幕右鍵選單依點擊所在螢幕定位，支援負座標；超長選單可捲動。
+- 雙擊完成任務開啟輸出資料夾，其他可編輯任務開啟設定；點縮圖開啟序列預覽，看板與清單均有中英文提示。
+- 渲染卡片與詳細清單加入**平均秒／幀與 ETA**，使用本次嘗試的完成影格量測；ETA 排除首幀暖機，依近期有界樣本、異常值修剪及平滑估算；暖機後至少三筆有效樣本才顯示，不確定時停止倒數。場景複雜度變化仍會影響準確度。
+- 首張 PNG／JPEG／WebP 完整寫入後可顯示縮圖，序列預覽會隨已完成影格增加；其他格式依解碼支援，需 Blender 轉換的縮圖仍等候閒置時處理。
+- 網路頁加入共用總覽樣式的看板與詳細清單；各已連線接收端獨立監看，關閉網路視窗仍可在總覽查看當前任務，並標示來源電腦、過期與斷線。總覽上方統計仍限本機任務。
+- 遠端序列預覽須有控制權，且限本次連線指派的任務；傳送最長邊 640px 的代理圖、最多前 4,096 個完成影格，本機代理磁碟快取上限 64 MiB／512 檔，播放器記憶體亦有上限，不下載原始影格。其他本機任務僅在允許控制時提供唯讀狀態；舊版可回報狀態，新預覽及耗時資訊需接收端升級至 1.6.0。
+- 網路派發前增加中英文確認：請先在 Blender 執行 **File → External Data → Pack Resources** 並儲存 `.blend`；無法內嵌的快取、影片等請整理到專案資料夾。程式不會自動打包資源。
+- Windows 免安裝版加入 **RenderStride** 程序描述、產品名稱與版本資訊，便於在工作管理員辨識；原始碼啟動仍是 Python，渲染子程序仍是 `blender.exe`。
+- 取消自動建立 `.rs-backup-*`。同名輸出改選**覆蓋／另建資料夾／取消**；續算保留正常影格，確認後才替換損壞影格。另建資料夾會重算完整選定範圍。覆蓋無法復原，既有備份不自動刪除。
 
 [Previous updates / 歷史更新紀錄](CHANGELOG.md)
+
+## Pause and resume / 暫停與續算
+
+**Pause current** stops the background Blender process owned by this task and keeps completed frames. Resume starts a new Blender process and reloads the project; it does not keep the scene in memory. **Pause after** finishes the current whole task before pausing the queue. Blender windows you opened yourself are unaffected.
+
+**暫停目前**會終止該任務的背景 Blender 程序並保留完成影格；續算會啟動新程序、重新載入專案，不是把場景留在記憶體中暫停。**完成後暫停**會先完成目前整個任務，再暫停佇列。你自行開啟的 Blender 視窗不受影響。
 
 ## Windows portable build
 

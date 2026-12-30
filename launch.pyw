@@ -14,12 +14,12 @@ from queue_utils import APP_VERSION
 from edition import NETWORK
 
 
-FILES = ('preflight.py','edition.py','desktop.py','sequence_view.py','visuals.py','folder_import.py','task_popup.py','file_drop.py', 'blender_discovery.py', 'dashboard.py', 'render_queue.py', 'blender_worker.py', 'queue_utils.py', 'task_view.py', 'smooth_table.py', 'ui_text.py', 'locales.json',
+FILES = ('commands.py','queue_edit.py','output_policy.py','render_info.py','popup_position.py','preflight.py','edition.py','desktop.py','sequence_view.py','visuals.py','folder_import.py','task_popup.py','file_drop.py', 'blender_discovery.py', 'dashboard.py', 'render_queue.py', 'blender_worker.py', 'queue_utils.py', 'task_view.py', 'smooth_table.py', 'ui_text.py', 'locales.json',
          'instance_lock.py', 'runtime_support.py', 'windows_tray.py')
 
 
 if NETWORK:
-    FILES += ('network_ui.py','control_ui.py','peer.py','wifi.py')
+    FILES += ('network_board.py','remote_preview.py','network_ui.py','control_ui.py','peer.py','wifi.py')
 
 def launch():
     if sys.version_info < (3, 10):

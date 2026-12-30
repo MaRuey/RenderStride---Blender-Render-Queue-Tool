@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
 from queue_utils import APP_VERSION
+from version_resource import version_resource
 
 NAME = f"RenderStride-{APP_VERSION}-Windows-x64"
 DIST = ROOT / "dist"
@@ -31,10 +32,12 @@ def check():
 
 
 def freeze(stage):
+    metadata=stage / "version.txt"
+    metadata.write_text(version_resource(APP_VERSION),encoding="utf8")
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
         "--onedir", "--windowed", "--noupx", "--name", "RenderStride",
-        "--contents-directory", "runtime", "--icon", str(ROOT / "image/logo.ico"),
+        "--contents-directory", "runtime", "--version-file", str(metadata), "--icon", str(ROOT / "image/logo.ico"),
         "--paths", str(SRC), "--distpath", str(stage), "--workpath", str(stage / "work"),
         "--specpath", str(stage), "--add-data", f"{SRC / 'locales.json'}:.",
         "--add-data", f"{SRC / 'blender_worker.py'}:.",
@@ -63,6 +66,12 @@ def verify(package, stage):
         source.extractall(extracted)
     app = extracted / NAME
     exe = app / "RenderStride.exe"
+    from PyInstaller.utils.win32.versioninfo import read_version_info_from_executable
+    info=read_version_info_from_executable(str(exe))
+    fields={item.name:item.val for block in info.kids if hasattr(block,'kids')
+            for table in block.kids if hasattr(table,'kids') for item in table.kids if hasattr(item,'val')}
+    if fields.get('FileDescription')!='RenderStride' or fields.get('ProductVersion')!=APP_VERSION:
+        raise RuntimeError("Incorrect Windows executable identity")
     for filename in ("blender_worker.py", "locales.json"):
         if (app / "runtime" / filename).read_bytes() != (SRC / filename).read_bytes():
             raise RuntimeError(f"Incorrect {filename}")

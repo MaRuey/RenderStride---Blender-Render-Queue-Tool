@@ -28,7 +28,7 @@ def metadata(path,w,h,kind,cache):
 
 
 def crop_rect(w,h,width,height,view):
-    zoom,cx,cy,level=view
+    zoom,cx,cy,level=view[:4]
     scale=min(width/w,height/h)*zoom
     rw,rh=min(w,width/scale),min(h,height/scale)
     x=max(0,min(w-rw,cx*w-rw/2))
@@ -151,6 +151,9 @@ def decoder(jobs,out,stop,pillow):
             _,w,h,view=key
             data=info=None
             for path,cache in paths:
+                if callable(path):
+                    try:path=path()
+                    except Exception:continue
                 if not path:continue
                 try:
                     if pillow:
@@ -200,10 +203,12 @@ def native_resize(a,src,width,height):
     return out
 
 class Viewer:
-    def __init__(self,d,t,fallback):
+    def __init__(self,d,t,fallback,source=None):
         self.app=a=d.app
         self.d,self.t,self.fallback=d,t,fallback
+        self.remote_source=source
         self.rows=sequence(t)
+        self.generation=0
         self.index=0
         self.cache=OrderedDict()
         self.proxies=OrderedDict()
@@ -220,7 +225,7 @@ class Viewer:
         win.player=self
         win.withdraw()
         win.transient(a)
-        win.title(tr('完整預覽')+' · '+t['name'])
+        win.title(tr('遠端代理預覽' if source else '完整預覽')+' · '+t['name'])
         win.configure(bg=d.base)
         w=min(1100,int(a.winfo_screenwidth()*.86),max(560,a.winfo_width()-160))
         h=min(850,int(a.winfo_screenheight()*.84),max(400,a.winfo_height()-100))
@@ -243,7 +248,7 @@ class Viewer:
             Thread(target=decoder,args=(self.jobs,self.out,self.stop,Image is not None),daemon=True).start()
         self.setup_zoom()
         self.pos=tk.IntVar(win,0)
-        if len(self.rows)>1:
+        if self.rows:
             bar=ttk.Frame(win)
             bar.pack(side='bottom',fill='x',padx=14,pady=(0,12))
             self.button=ttk.Button(bar,text='播放',width=6,style='Primary.TButton',command=self.toggle)
@@ -280,6 +285,21 @@ class Viewer:
         win.update_idletasks()
         win.grab_set()
         win.focus_set()
+        self.live_id=win.after(1000,self.follow_frames)
+
+    def follow_frames(self):
+        if self.closed:return
+        if self.remote_source:self.remote_source.sync()
+        rows=sequence(self.t)
+        if rows!=self.rows:
+            frame=self.rows[self.index][0]
+            self.rows=rows
+            self.index=next((i for i,(f,_) in enumerate(rows) if f==frame),0)
+            self.generation+=1
+            self.cache.clear();self.proxies.clear();self.failed.clear();self.ready.clear()
+            self.proxy_bytes=0;self.signature=None
+            self.show()
+        self.live_id=self.win.after(1000,self.follow_frames)
 
     def setup_zoom(self):
         self.zoom=1.
@@ -409,6 +429,12 @@ class Viewer:
     def dispose(self,e):
         if e.widget!=self.win:return
         self.closed=True
+        for name in ('live_id','poll_id','tick','resize','zoom_timer'):
+            timer=getattr(self,name,None)
+            if timer:
+                try:self.win.after_cancel(timer)
+                except tk.TclError:pass
+        if self.remote_source:self.remote_source.close()
         self.stop.set()
         self.inspect_stop.set()
         for _ in range(self.workers):self.jobs.put(None)
@@ -473,8 +499,8 @@ class Viewer:
         if self.tick:self.win.after_cancel(self.tick)
         self.tick=None
         w,h=max(1,self.c.winfo_width()),max(1,self.c.winfo_height())
-        self.request=(self.index,w,h,(self.zoom,*self.center,self.level()))
-        if len(self.rows)>1:
+        self.request=(self.index,w,h,(self.zoom,*self.center,self.level(),self.generation))
+        if self.rows:
             self.pos.set(self.index)
             self.counter.configure(text=f"{tr('幀')} {self.rows[self.index][0]}  /  {self.rows[-1][0]}",localize=False)
         self.plan()
@@ -512,7 +538,7 @@ class Viewer:
     def plan(self):
         idx,w,h,view=self.request
         level=self.playback_level()
-        playback=(*view[:3],level)
+        playback=(*view[:3],level,self.generation)
         sig=(w,h,playback)
         if self.signature!=sig:
             self.signature=sig
@@ -534,7 +560,7 @@ class Viewer:
 
     def enqueue(self,key):
         frame,path=self.rows[key[0]]
-        paths=[(path,False)] if path else []
+        paths=[(lambda f=frame:self.remote_source.fetch(f),True)] if self.remote_source else ([(path,False)] if path else [])
         if frame==self.t['start'] or not path:paths.append((self.t.get('thumbnail'),True))
         self.pending.add(key)
         self.jobs.put((key,paths))

@@ -12,6 +12,7 @@ def describe(message):
         return message
     reason, separator, path = message.partition(': ')
     translated = {
+        'Overwrite confirmation required. Choose overwrite or a new output folder.': '需要覆蓋確認，請選擇覆蓋或另建輸出資料夾。',
         'Output exists. Use Resume / repair or change the output folder': '已有同名輸出，請用「續算／補幀」或更換輸出資料夾',
         'Cannot verify image. Check or move this file': '無法驗證影像，請檢查或移走檔案',
         'Cannot decode image. Check or move this file': '無法解碼影像，請檢查或移走檔案',

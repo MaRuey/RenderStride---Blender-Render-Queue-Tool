@@ -20,6 +20,8 @@ from smooth_table import SmoothTaskTable
 from dashboard import Dashboard
 import blender_discovery as discovery
 import preflight
+import output_policy
+import render_info
 from task_view import TaskViewMixin
 from queue_edit import QueueEditMixin
 from edition import NETWORK
@@ -109,10 +111,11 @@ def estimated_remaining(frame_seconds, remaining_frames, frame_age):
 
 def command(executable, task):
     payload = {key: task[key] for key in ('start', 'end', 'output')}
+    payload['overwrite_confirmed'] = output_policy.permitted(task)
     payload['use_octane'] = task.get('use_octane') is True
     payload['start'] = task.get('run_start', task['start'])
     payload['output_mode'] = ('repair' if task.get('resume') else
-                              'restart' if task.get('restart_confirmed') else 'protect')
+                              'restart' if output_policy.permitted(task) else 'protect')
     if task.get('completion_file'):
         payload.update(completion_file=task['completion_file'], completion_token=task['completion_token'])
     return [executable, *(['--disable-autoexec'] if task.get('peer_job') else []), '-b', task['blend'], '--python-exit-code', '10',
@@ -555,7 +558,7 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         self.dashboard.theme(dark, base, panel, text, muted, line, hover)
         if self.__dict__.get('network'):
             self.network.table.apply_theme(**self.tree.colors)
-            self.network.filters.draw()
+            self.network.relabel()
             self.network.machine.apply_theme(**self.tree.colors)
             self.network.machine.palette=self.dashboard.colors,self.dashboard.tints
         style.configure('Danger.TButton',foreground=self.dashboard.colors[2],background=self.dashboard.tints[2],padding=(10,7),borderwidth=0)
@@ -669,10 +672,10 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         split.bind('<Configure>', lambda e: self.after_idle(self.restore_split))
         split.bind('<ButtonRelease-1>', lambda e: self.after_idle(self.save_split),add='+')
         split.bind('<Double-1>', self.reset_split)
-        columns = ('name', 'range', 'state', 'octane', 'attempts', 'progress', 'started', 'ended', 'output')
+        columns = ('name', 'range', 'state', 'octane', 'attempts', 'progress', 'average', 'eta', 'started', 'ended', 'output')
         self.tree = SmoothTaskTable(table, columns=columns, selectmode="extended")
         self.tree.column('#0', width=0, minwidth=0)
-        for col, label, width in zip(columns, ['任務', '幀範圍', '狀態', 'Octane', '嘗試', '完成幀', '開始時間', '結束時間', '輸出資料夾'], [190, 110, 170, 80, 80, 100, 165, 165, 300]):
+        for col, label, width in zip(columns, ['任務', '幀範圍', '狀態', 'Octane', '嘗試', '完成幀', '平均秒／幀', 'ETA', '開始時間', '結束時間', '輸出資料夾'], [190, 110, 170, 80, 80, 100, 110, 120, 165, 165, 300]):
             self.tree.heading(col, text=label); self.tree.column(col, width=width, minwidth=55)
         self.tree.grid(row=0, column=0, sticky='nsew')
         self.vscroll = ttk.Scrollbar(table, orient='vertical', command=self.tree.yview)
@@ -894,7 +897,7 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         self.rebuild_file_menu()
         self.tree._schedule()
         if self.__dict__.get('network'):
-            self.network.filters.draw()
+            self.network.relabel()
             self.network.machine._schedule()
             self.network.table._schedule()
         for window in self.winfo_children():
@@ -979,7 +982,7 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         win.after(100,display)
 
     def confirm_restart(self):
-        if self.selected() and self.ui_message('askyesno', '從頭重排', '先備份同名輸出，再從起始幀重算。是否繼續？', parent=self): self.restart_selected()
+        if self.selected(): self.restart_selected()
 
     def update_action_state(self):
         if 'task_buttons' not in self.__dict__: return
@@ -993,12 +996,14 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
             elif label=='＋ 新增任務': enabled=True
             elif label in ('編輯','批次編輯','移除','略過／恢復','↑','↓'): enabled=mutable
             else: enabled=bool(task)
-            button.configure(state='normal' if enabled else 'disabled')
+            state='normal' if enabled else 'disabled'
+            if str(button.cget('state'))!=state:button.configure(state=state)
 
         busy = self.current or self.__dict__.get('octane_recovery_pending')
-        self.start_button.configure(state='disabled' if busy or self.armed or not self.tasks else 'normal')
-        self.pause_button.configure(state='normal' if busy or self.armed else 'disabled')
-        self.pause_after_button.configure(state='normal' if self.current and self.armed else 'disabled')
+        for button,state in [(self.start_button,'disabled' if busy or self.armed or not self.tasks else 'normal'),
+                             (self.pause_button,'normal' if busy or self.armed else 'disabled'),
+                             (self.pause_after_button,'normal' if self.current and self.armed else 'disabled')]:
+            if str(button.cget('state'))!=state:button.configure(state=state)
 
     def show_work_log(self):
         self.optional('日誌顯示', self.refresh_work_log)
@@ -1481,12 +1486,12 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         # Update existing rows in place: rebuilding the list resets its scroll
         # position on every completed frame, making the scrollbar appear stuck.
         rows = []
-        for t in self.tasks:
+        for t in self.tasks + self.__dict__.get('remote_cards',[]):
             completed = t.get('status') == '完成'
             skipped = t.get('skipped') is True
             state = self.task_status(t)
             options = dict(tags=('skipped',) if skipped else (), image='', text='', values=(t['name'], f"{t['start']}–{t['end']}",
-                state, self.octane_checkmark(t), f"{t.get('attempts', 0)}/{t.get('attempt_limit', self.max_attempts())}", f"{t.get('count', 0)}/{t['end']-t['start']+1}", t.get('started', ''),
+                state, self.octane_checkmark(t), f"{t.get('attempts', 0)}/{t.get('attempt_limit', self.max_attempts())}", f"{t.get('count', 0)}/{t['end']-t['start']+1}", *render_info.labels(t), t.get('started', ''),
                 t.get('ended', ''), t['output']))
             rows.append((t['id'], completed, options))
         self.update_task_table(self.tree, rows, 'local')
@@ -1495,8 +1500,10 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         self.update_action_state()
 
     def thumbnail(self, task, available=False):
+        if task.get('remote'): return self.__dict__.get('remote_images',{}).get(task['id'])
         path = task.get('thumbnail')
         if not path:return None
+        if task.get('remote'): return self.__dict__.get('remote_images',{}).get(task['id'])
         if (self.current or self.armed) and not available:return self.thumbnails.get(path)
         width = 160
         sizes = self.__dict__.setdefault('local_preview_sizes', {})
@@ -1527,7 +1534,7 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         destination=task.get('thumbnail')
         if not destination or destination in self.preview_finished or task['id'] in self.preview_pending:
             return
-        if Path(source).suffix.lower() == '.png':
+        if Path(source).suffix.lower() in ('.png','.jpg','.jpeg','.webp'):
             self.preview_pending.add(task['id'])
             task_id = task['id']
 
@@ -1537,10 +1544,13 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
                 try:
                     if not target.is_file():
                         target.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(source, temporary)
+                        from PIL import Image
+                        with Image.open(source) as picture:
+                            picture.thumbnail((320,220))
+                            picture.convert('RGB').save(temporary,format='PNG')
                         temporary.replace(target)
                     self.events.put(('thumbnail', task_id, destination))
-                except OSError as exc:
+                except Exception as exc:
                     self.events.put(('thumbnail_error', task_id, str(exc)))
                 finally:
                     try:
@@ -2010,7 +2020,8 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         t.update(status='等待中', skipped=False, resume=not restart,
                  attempts=0, retry_at=0,
                  note='輪到此任務時從原始起始幀重算。' if restart else '輪到此任務時自動續算未完成影格。')
-        t['restart_confirmed']=restart
+        t['restart_confirmed']=False
+        t.pop('overwrite_scope',None)
         t['rescan_outputs']=not restart
         if restart:
             t.update(completed={}, count=0, run_start=t['start'])
@@ -2036,7 +2047,7 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         self.notice_heading(panel,'繼續渲染或重新開始')
         remaining = '驗證既有輸出並補幀'
         ttk.Label(panel, text=task['name'], localize=False, font=(self.faces[1],-18)).pack(anchor='w')
-        ttk.Label(panel, text=f"原始範圍：{task['start']}～{task['end']}\n已確認輸出：{count} 幀\n繼續：{remaining}\n重新開始：從第 {task['start']} 幀重算，先備份同名輸出。", justify='left').pack(anchor='w', pady=15)
+        ttk.Label(panel, text=f"原始範圍：{task['start']}～{task['end']}\n已確認輸出：{count} 幀\n繼續：{remaining}\n重新開始：從第 {task['start']} 幀重算，遇到同名輸出時選擇覆蓋或新資料夾。", justify='left').pack(anchor='w', pady=15)
         buttons = ttk.Frame(panel)
         buttons.pack(fill='x')
         def select(value):
@@ -2062,7 +2073,8 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
             first = task['start']
         task.update(completed=records, count=len(records), run_start=first,
                     resume=choice == 'resume', ended='', note='', attempts=0, retry_at=0)
-        task['restart_confirmed']=interactive and choice=='restart'
+        task['restart_confirmed']=False
+        task.pop('overwrite_scope',None)
         task['rescan_outputs']=choice=='resume'
         task['status'] = '等待中'
         self.save()
@@ -2124,6 +2136,27 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         if not self.renderer_priority():
             self.optional('狀態顯示',self.summary.set,'正在讓縮圖／幀範圍輔助程序讓位，渲染優先。')
             return
+        if self.__dict__.get('output_prompt_active'): return
+        try:
+            if (not task.get('resume') or task.get('rescan_outputs')) and output_policy.existing(task) and not output_policy.permitted(task):
+                self.output_prompt_active=True
+                was_armed=self.armed
+                self.editing_ids.add(task['id'])
+                try: choice=self.choose_output(task)
+                finally:
+                    self.output_prompt_active=False
+                    self.editing_ids.discard(task['id'])
+                if was_armed and not self.armed:return
+                if task not in self.tasks or self.current or self.__dict__.get('_closing'): return
+                if not output_policy.authorize(task,choice):
+                    task.update(status='已暫停',note='已取消輸出覆蓋選擇。')
+                    self.armed=False
+                    self.runtime_save();self.refresh();return
+                if not self.save():
+                    self.armed=False
+                    return
+        except (OSError,ValueError) as exc:
+            self.block_preflight(task,str(exc));return
         self.resume_first=None
         task.pop('cancel_requested', None)
         rescan=task.get('rescan_outputs')
@@ -2149,6 +2182,8 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
             return
         task.pop('rescan_outputs',None)
         task.pop('preflight_problem',None)
+        for key in ('average_seconds','eta_seconds','render_sample_count','render_sample_seconds','eta_samples','eta_frame_seconds'):
+            task.pop(key,None)
         self.current=task;self.stop_requested=self.done_signal=False
         self.frames=set()
         self.frame_intervals=deque(maxlen=60)
@@ -2180,6 +2215,7 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
             Path(task['output']).mkdir(parents=True,exist_ok=True)
             cmd=command(self.blender.get().strip(),task)
             task.pop('restart_confirmed',None)
+            task.pop('overwrite_scope',None)
             env=os.environ.copy();env['PYTHONUNBUFFERED']='1'
             # Create the drainer BEFORE launching Blender: no widget or disk
             # operation can leave a running child with an undrained stdout pipe.
@@ -2577,6 +2613,7 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
                     if self.current['start'] <= f <= self.current['end']:
                         fresh_frame = f not in self.frames
                         if fresh_frame:
+                            render_info.record_sample(self.current,event.get('render_seconds'))
                             sample = event.get('elapsed')
                             if type(sample) not in (int, float) or not math.isfinite(sample) or sample < 0:
                                 sample = time.monotonic() - self.launch_clock
@@ -2669,13 +2706,17 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
                 note = f'｜{duration(frame_idle)} 無完成幀，{duration(activity_idle)} 無有效進度（一般日誌 {duration(log_idle)} 前）'
             else:
                 note = ''
+            render_info.update_eta(t,now-self.last_progress)
+            self.render_eta=t.get('eta_seconds')
+            avg_label,eta_label=render_info.labels(t)
+            eta=tr('平均')+' '+avg_label+' · ETA '+eta_label
             self.summary.set(f"{t['name']}｜{count}/{total} 幀｜耗時 {duration(now-self.launch_clock)}｜{eta}{note}")
         elif self.__dict__.get('octane_recovery_pending'):
             self.summary.set('正在恢復 OctaneServer；等待 Server 回應，可暫停佇列或任務。')
         elif self.armed and self.__dict__.get('range_inspecting'):
             if any(t.get('status') in {'等待中','等待重試'} for t in queue_candidates(self.tasks)):self.renderer_priority()
             self.optional('狀態顯示',self.summary.set,'正在安全地讀取幀範圍，完成後繼續佇列。')
-        elif self.armed:
+        elif self.armed and not self.__dict__.get('output_prompt_active'):
             if dt.datetime.now() < self.due:
                 self.summary.set(f"等待排程：{self.due:%Y-%m-%d %H:%M}｜請保持電腦清醒")
             else:
@@ -2758,6 +2799,8 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
                     self.summary.set(('佇列已停止，剩餘任務目前不可執行｜' if unfinished else '佇列已執行完畢｜')+stamp())
                 else:
                     self.summary.set('現有任務已完成；等待新增任務儲存。')
+        if self.current and time.monotonic()-self.__dict__.get('metrics_refresh',0)>=1:
+            self.metrics_refresh=time.monotonic();dirty=True
         if dirty:
             self.optional('清單顯示',self.refresh)
 

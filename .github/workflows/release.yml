@@ -36,7 +36,7 @@ jobs:
         shell: pwsh
         run: |
           $env:PYTHONPATH = "$PWD\src;$PWD\tests"
-          python -m unittest test_commands test_edit_ui test_pairing test_network.Transfer
+          python -m unittest test_commands test_edit_ui test_release160 test_render_ui160 test_pairing test_network.Transfer
       - name: Build and smoke-test the extracted ZIP
         run: python scripts/build_release.py
       - uses: actions/upload-artifact@v7

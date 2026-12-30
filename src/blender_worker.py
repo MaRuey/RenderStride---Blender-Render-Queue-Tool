@@ -159,12 +159,8 @@ def plan_frames(scene, config):
             ranges[-1][1] = frame
         else:
             ranges.append([frame, frame])
-    if replace:
-        backup = os.path.join(config['output'], '.rs-backup-' + uuid.uuid4().hex)
-        os.mkdir(backup)
-        for path in replace:
-            os.rename(path, os.path.join(backup, os.path.basename(path)))
-        emit('backup', path=backup, count=len(replace))
+    if replace and not config.get('overwrite_confirmed'):
+        raise PreflightError('Overwrite confirmation required. Choose overwrite or a new output folder.')
     return ranges, keep
 
 
@@ -215,7 +211,7 @@ def main():
     # Image sequences allow exact per-frame completion and recovery.
     if scene.render.image_settings.file_format in {'FFMPEG', 'AVI_JPEG', 'AVI_RAW'}:
         raise PreflightError('Please save the blend file with PNG / JPEG / OpenEXR image output, not video.')
-    scene.render.use_overwrite = False
+    scene.render.use_overwrite = config.get('overwrite_confirmed') is True
     scene.render.use_placeholder = False
     original = scene.frame_start, scene.frame_end
     ranges, kept = plan_frames(scene, config)
@@ -223,6 +219,10 @@ def main():
     for pos in range(0, len(kept), 20):
         emit('preserved', frames=kept[pos:pos+20])
     render_clock = time.monotonic()
+    frame_clock = [None]
+    def on_pre(s, *unused):
+        frame_clock[0] = time.monotonic()
+    bpy.app.handlers.render_pre.append(on_pre)
     def on_write(s, *unused):
         try:
             frame = int(s.frame_current)
@@ -230,7 +230,8 @@ def main():
             try:path=s.render.frame_path(frame=frame)
             except Exception:path=''
             # Passive write notification only. No image/GPU/scene mutation.
-            emit('frame', frame=frame, path=path, elapsed=time.monotonic()-render_clock)
+            emit('frame', frame=frame, path=path, elapsed=time.monotonic()-render_clock,
+                 render_seconds=(time.monotonic()-frame_clock[0]) if frame_clock[0] is not None else None)
         except Exception as exc:emit('monitor_warning',message=str(exc))
     try:bpy.app.handlers.render_write.append(on_write)
     except Exception as exc:emit('monitor_warning',message=str(exc))
@@ -249,6 +250,8 @@ def main():
         if not verified:emit('monitor_warning',message='Write callbacks incomplete; verify output files.')
         emit('done',count=len(written),verified=verified)
     finally:
+        try:bpy.app.handlers.render_pre.remove(on_pre)
+        except Exception:pass
         try:bpy.app.handlers.render_write.remove(on_write)
         except Exception:pass
 

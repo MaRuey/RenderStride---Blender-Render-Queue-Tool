@@ -152,6 +152,8 @@ class Dashboard:
         for child in self.tool_items:child.pack_forget()
         self._last_layout=None
         tools.bind('<Configure>',lambda e:self.arrange_tools())
+        self.interaction_hint=ttk.Label(root,text='雙擊任務：設定 · 雙擊已完成任務：輸出資料夾 · 點縮圖：序列預覽',style='Muted.TLabel')
+        self.interaction_hint.pack(fill='x',pady=(0,5))
         self.controls = ttk.Frame(root)
         self.filters = tk.Canvas(root,height=34,highlightthickness=0)
         self.filters.bind('<Button-1>',self.select_filter)
@@ -317,20 +319,24 @@ class Dashboard:
             self.counts[k]+=1
             if not q or any(q in str(t.get(key,'')).casefold() for key in ('name','blend','output','category')):
                 self.groups[k].append(t)
-        remote=self.app.__dict__.get('remote_card')
+        remotes=self.app.__dict__.get('remote_cards',[])
+        remote=self.app.__dict__.get('remote_card') if not remotes else None
         if remote and self.mode=='board' and (not q or q in (remote['name']+' '+remote['remote']).casefold()):
             self.groups[1].insert(0,remote)
             self.positions[remote['id']]='↗'
             self.counts[1]+=1
+        for row in remotes:
+            if not q or q in (row['name']+' '+row['remote']).casefold():
+                self.groups[1].append(row);self.positions[row['id']]='↗';self.counts[1]+=1
         tree=self.app.tree
         visible=self.visible() if self.mode=='board' else range(5) if self.list_filter is None else [self.list_filter]
         keys={t['id'] for i in visible for t in self.groups[i]}
         tree.allowed = keys if self.mode=='list' and (q or self.list_filter is not None) else None
-        self.category_rows=[(t['id'],self.category(t) if not q else t.get('category')) for t in self.app.tasks]
+        self.category_rows=[(t['id'],self.category(t) if not q else t.get('category')) for t in self.app.tasks+self.app.__dict__.get('remote_cards',[])]
         self.category_rows.sort(key=lambda pair:pair[1] is AUTO_DONE)
         tree.categories=self if self.mode=='list' and any(n for _,n in self.category_rows) else None
         tree.order=self.positions
-        tree.lanes={t['id']:lane(t) for t in self.app.tasks}
+        tree.lanes={t['id']:lane(t) for t in self.app.tasks+self.app.__dict__.get('remote_cards',[])}
         tree.palette=(self.colors,self.tints)
         tree._schedule()
         selected=tuple(k for k in tree.selection() if k in keys or k==':completed')
@@ -724,7 +730,7 @@ class Dashboard:
             return next(((k,n) for x,y,r,b,k,n in self.folder_hits if x<=e.x<=r and y<=e.y<=b),None)
 
     def step(self,k):
-        return 131
+        return 166 if k==1 else 131
 
     def scroll_to(self,command,value,units=None,index=None):
         k=(self.filter or 0) if index is None else index
@@ -778,7 +784,7 @@ class Dashboard:
                 r-=12
             else:bar.place_forget()
             if not items:
-                text='沒有符合的任務' if self.query.get() else '拖入 .blend 或資料夾' if k in (0,2) else '尚無任務'
+                text='沒有符合的任務' if self.query.get() else '尚無遠端任務' if getattr(self,'remote_only',False) else '拖入 .blend 或資料夾' if k in (0,2) else '尚無任務'
                 box(c,x+6,40,r-6,108,self.base,self.line)
                 label(c,(x+r)/2,74,tr(text),self.muted,12,anchor='center')
             for begin,finish,name,count,frac in parents:
@@ -803,7 +809,7 @@ class Dashboard:
                     continue
                 active=t['id'] in selected
                 box(c,x+5,y,r-5,y+step-7,self.base,self.colors[1] if active else self.line)
-                if not t.get('remote'):self.targets.append((x+5,y,r-5,y+step-7,t))
+                self.targets.append((x+5,y,r-5,y+step-7,t))
                 l,end=x+15,r-15
                 n,m=frames(t)
                 state=tr('已略過') if k==2 else self.app.task_status(t)
@@ -812,7 +818,7 @@ class Dashboard:
                 box(c,end-sw,y+10,end,y+31,self.tints[k],radius=6)
                 label(c,end-6,y+20,state,self.colors[k],12,anchor='e')
                 label(c,l,y+20,self.fit(tr('遠端')+' · '+t['remote'],self.small_font,end-l-sw-8) if t.get('remote') else 'Octane' if t.get('use_octane') else 'Blender',self.muted,11)
-                if k==3:
+                if k==3 or (k==1 and self.app.thumbnail(t)):
                     img=self.app.thumbnail(t)
                     side=max(44,min(76,(end-l)//2-7))
                     top=y+37
@@ -830,9 +836,10 @@ class Dashboard:
                     space=end-left
                     self.card_title(left,y+49,t['name'],space,15)
                     label(c,left,y+74,self.fit(f"{t['start']}–{t['end']}",self.small_font,space),self.muted,12)
-                    box(c,left,y+88,end,y+92,self.colors[k])
-                    if space>=94:label(c,left,y+108,self.fit(f'{m:,} '+tr('幀'),self.small_font,space-42),self.muted,11)
-                    label(c,end,y+108,'100%',self.colors[k],12,True,'e')
+                    box(c,left,y+88,end,y+92,self.line)
+                    box(c,left,y+88,left+(end-left)*n/m,y+92,self.colors[k])
+                    if space>=94:label(c,left,y+108,self.fit(f'{n:,} / {m:,} '+tr('幀'),self.small_font,space-42),self.muted,11)
+                    label(c,end,y+108,f'{n/m:.0%}',self.colors[k],12,True,'e')
 
                 else:
                     self.card_title(l,y+49,t['name'],end-l,15)
@@ -842,6 +849,15 @@ class Dashboard:
                     if n:box(c,l,y+88,l+(end-l)*n/m,y+92,self.colors[k])
                     label(c,l,y+108,f'{n:,} / {m:,}',self.muted,11)
                     label(c,end,y+108,'#'+str(self.positions[t['id']]).zfill(2),self.muted,11,anchor='e')
+                if k==1:
+                    from render_info import labels
+                    avg,eta=labels(t)
+                    c.create_line(l,y+121,end,y+121,fill=self.line)
+                    label(c,l,y+137,tr('平均')+' '+avg,self.muted,11)
+                    label(c,end,y+137,'ETA '+eta,self.colors[k],11,False,'e')
+                    if t.get('remote'):
+                        health=tr('已斷線') if t.get('connection_state')=='offline' else tr('資料過期') if t.get('connection_state')=='stale' else tr('更新')+f" {t.get('updated_seconds',0)}s"
+                        label(c,l,y+153,health,self.muted,10)
             x,r=outer_x,outer_r
             c.create_rectangle(x,0,r+1,37,fill=self.panel,outline='')
             c.create_oval(x+10,15,x+18,23,fill=self.colors[k],outline='')
@@ -920,6 +936,9 @@ class Dashboard:
             c.create_line(cx+a,cy+b,cx+u,cy+v,fill='white',width=2,tags='magnifier')
 
     def open_image(self,t,fallback):
+        if t.get('remote'):
+            if self.app.__dict__.get('network'):self.app.network.open_remote_sequence(t)
+            return
         from sequence_view import Viewer
         if not self.app.grab_current():
             self.viewer=Viewer(self,t,fallback).win
@@ -1095,7 +1114,7 @@ class Dashboard:
         t = self.hit(e) if e.y>=38 else None
         if edit and t is not self.card_press:return 'break'
         self.card_press=t if not menu else None
-        self.drag=(t,e.x,e.y,lane(t)) if t and not (menu or edit) else None
+        self.drag=(t,e.x,e.y,lane(t)) if t and not t.get('remote') and not (menu or edit) else None
         a = self.app
         same = t and self.app.tree.selection() == (t['id'],)
         self.board.focus_set()
@@ -1107,11 +1126,14 @@ class Dashboard:
         if not t:
             return
         a.tree.focus(t['id'])
+        if t.get('remote'):
+            if edit or menu: self.app.activate_task(t)
+            return 'break'
         if menu:
             import task_popup
             task_popup.local(a,e)
         elif edit and same and not self.thumbnail_at(e.x,e.y):
-            a.edit()
+            a.activate_task(t)
 
 
 

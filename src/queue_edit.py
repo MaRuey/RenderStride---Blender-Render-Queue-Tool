@@ -7,6 +7,46 @@ from commands import CommandHistory
 
 
 class QueueEditMixin:
+    def choose_output(self, task, parent=None):
+        result = [None]
+        win = self.themed_dialog()
+        win.transient(parent or self)
+        win.title('同名輸出處理')
+        frame = ttk.Frame(win, padding=20)
+        frame.pack(fill='both', expand=True)
+        ttk.Label(frame, text=task['name'], font=(self.faces[1], -17)).pack(anchor='w')
+        ttk.Label(frame, text='覆蓋會永久替換同名影格，不建立備份，也無法用復原還原。\n續算保留正常影格，只替換損壞影格。\n另建資料夾會保留原圖，並重新渲染完整範圍。',
+                  wraplength=530).pack(anchor='w', pady=14)
+        ttk.Label(frame, text=task.get('output',''), wraplength=530, localize=False).pack(anchor='w', pady=(0,14))
+        bar = ttk.Frame(frame)
+        bar.pack(fill='x')
+        def choose(value):
+            result[0] = value
+            win.destroy()
+        for label, value in [('覆蓋原檔','overwrite'), ('另建資料夾','new'), ('取消',None)]:
+            ttk.Button(bar, text=label, command=lambda v=value: choose(v)).pack(side='left', padx=(0,8))
+        win.protocol('WM_DELETE_WINDOW', lambda: choose(None))
+        win.bind('<Escape>', lambda e: choose(None))
+        self.show_centered(win, parent or self)
+        win.grab_set()
+        win.wait_window()
+        return result[0]
+
+    def activate_task(self, task):
+        if task.get('remote'):
+            self.show_network()
+            network=self.network
+            address=task.get('remote_address')
+            if address in network.clients:
+                state=network.monitor_states.get(address,{}).get('state')
+                network.activate(network.clients[address],state)
+                network.table.selection_set(task.get('remote_id',''))
+            self.status.set('遠端任務請在網路頁操作；輸出位於接收端。')
+        elif task.get('status') == '完成':
+            self.open_output()
+        elif self.mutation_ok(task):
+            self.edit()
+
     def history_manager(self):
         if 'command_history' not in self.__dict__:
             self.command_history = CommandHistory()

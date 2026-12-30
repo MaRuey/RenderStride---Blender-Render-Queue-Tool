@@ -72,7 +72,8 @@ class Board(unittest.TestCase):
 
     def test_open_full(self):
         d,g=self.d,self.g
-        self.assertEqual(len(set(d.step(i) for i in range(5))),1)
+        self.assertGreater(d.step(1),d.step(0))
+        self.assertEqual(len(set(d.step(i) for i in (0,2,3,4))),1)
         im=tk.PhotoImage(master=g,width=160,height=80)
         im.put('red',to=(0,0,160,80))
         im.put('green',to=(40,0,120,80))

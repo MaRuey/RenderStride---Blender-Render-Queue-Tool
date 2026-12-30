@@ -38,8 +38,15 @@ class Network:
         self.last=0
         self.rows={}
         self.client=None
+        self.last_state=None
+        self.active=None
         self.clients={}
         self.images={}
+        self.monitor_states={}
+        self.monitor_pending=set()
+        self.monitor_results=queue.Queue()
+        self.monitor_last=0
+        self.remote_sync_last=0
         self.fold=True
         self.zoom=1.0
         self.progress=''
@@ -47,6 +54,7 @@ class Network:
 
     def poll(self):
         try:
+            self.poll_monitors()
             for _ in range(6):
                 try:session,data,out=self.inbox.get_nowait()
                 except queue.Empty:break
@@ -59,7 +67,7 @@ class Network:
                         self.audit('approved' if ok else 'denied',data[0])
                         out.put(ok)
                     else:
-                        if data and data.get('action')!='preview':self.audit(data.get('action','queue'),data.get('id',''))
+                        if data and data.get('action') not in ('preview','sequence','frame_preview'):self.audit(data.get('action','queue'),data.get('id',''))
                         out.put(self.handle(data))
                 except Exception as exc:out.put(exc)
             while not self.results.empty():
@@ -75,11 +83,80 @@ class Network:
         finally:
             if not self.app.__dict__.get('_closing'):self.app.after(150,self.poll)
 
+    def poll_monitors(self):
+        now=time.monotonic()
+        while not self.monitor_results.empty():
+            address,client,state,preview=self.monitor_results.get_nowait()
+            self.monitor_pending.discard(address)
+            if self.clients.get(address) is not client:continue
+            if isinstance(state,Exception):
+                if address in self.monitor_states:self.monitor_states[address]['offline']=True
+            else:
+                self.monitor_states[address]=dict(state=state,received=now,offline=False)
+                if preview:
+                    key,encoded=preview
+                    try:
+                        raw=base64.b64decode(encoded,validate=True)
+                        if len(raw)>144*88*3+256:raise ValueError('Oversized preview')
+                        image=tk.PhotoImage(master=self.app,data=raw,format='ppm')
+                        self.app.__dict__.setdefault('remote_images',{})['remote:'+address+':'+key]=image
+                    except Exception:pass
+        if now-self.monitor_last>=3:
+            self.monitor_last=now
+            for address,client in list(self.clients.items()):
+                if address in self.monitor_pending:continue
+                self.monitor_pending.add(address)
+                def fetch(address=address,client=client):
+                    preview=None
+                    try:
+                        state=client.call('status')
+                        if state.get('control') and state.get('active'):
+                            try:
+                                encoded=client.call('control',action='preview',id=state['active'])
+                                if encoded:preview=(state['active'],encoded)
+                            except Exception:pass
+                    except Exception as exc:state=exc
+                    self.monitor_results.put((address,client,state,preview))
+                threading.Thread(target=fetch,daemon=True,name='worker-status').start()
+        if now-self.remote_sync_last>=1:
+            self.remote_sync_last=now
+            self.sync_remotes()
+
+    def sync_remotes(self):
+        from render_info import remote_rows
+        rows=remote_rows(self.monitor_states)
+        old=self.app.__dict__.get('remote_cards',[])
+        self.app.remote_cards=rows
+        keys={t['id'] for t in rows}
+        for key in list(self.app.__dict__.get('remote_images',{})):
+            if key not in keys:self.app.remote_images.pop(key,None)
+        if rows!=old:self.app.refresh()
+        if 'board_view' in self.__dict__:self.board_view.refresh()
+
+    def open_remote_sequence(self,row):
+        client=self.clients.get(row.get('remote_address')) or self.client
+        if not client:return
+        task=dict(row,id=row.get('remote_id',row['id']))
+        def show(frames):
+            if not frames:return
+            from remote_preview import RemoteSequence
+            from sequence_view import Viewer
+            source=RemoteSequence(client,task,frames)
+            Viewer(self.app.dashboard,source.task,None,source=source)
+        self.work(lambda:client.call('control',action='sequence',id=task['id']),show)
+
     def submit(self,session,data):
         out=queue.Queue(1)
         self.inbox.put_nowait((session,data,out))
         result=out.get(timeout=30)
         if isinstance(result,Exception):raise result
+        if isinstance(data,dict) and data.get('action')=='frame_preview':
+            from PIL import Image
+            with Image.open(result) as picture:
+                picture.thumbnail((640,640))
+                picture=picture.convert('RGB')
+                raw=f'P6\n{picture.width} {picture.height}\n255\n'.encode()+picture.tobytes()
+            return base64.b64encode(raw).decode()
         return result
 
     def audit(self,event,value):
@@ -93,7 +170,7 @@ class Network:
         a=self.app
         jobs=[t for t in a.tasks if t.get('peer_job') and t.get('peer_session')==self.session]
         if data is None:
-            keys='id name start end count status skipped use_octane attempts started ended output note blend'.split()
+            keys='id name start end count status skipped use_octane attempts started ended output note blend average_seconds eta_seconds render_sample_count'.split()
             current=a.current if a.current and a.current in jobs else None
             rows=[]
             for t in jobs:
@@ -102,8 +179,13 @@ class Network:
                 if not self.control:
                     for key in ('output','blend','note'):item[key]=''
                 rows.append(item)
+            visible_active=a.current if self.control else current
+            if visible_active and visible_active not in jobs:
+                item={k:visible_active.get(k) for k in keys}
+                item.update(read_only=True,output='',blend='',note='',preview=None)
+                rows.append(item)
             return dict(machine=getattr(self.server,'public_name',socket.gethostname()),armed=a.armed,summary=a.summary.get() if current else '',
-                        active=current['id'] if current else None, rows=rows, control=self.control)
+                        active=visible_active['id'] if visible_active else None, rows=rows, control=self.control)
         job=data['id']
         t=next((r for r in jobs if r['id']==job),None)
         op=data.get('action')
@@ -123,6 +205,18 @@ class Network:
             if image:
                 return base64.b64encode(a.thumbnail_pixels(image,144,88)).decode()
             return None
+        if op in ('sequence','frame_preview'):
+            if not self.control or not t:raise PermissionError('Remote preview not allowed')
+            completed=t.get('completed') or {}
+            from itertools import islice
+            frames=sorted(islice((int(k) for k in completed if str(k).lstrip('-').isdigit() and t['start']<=int(k)<=t['end']),4096))
+            if op=='sequence':return frames
+            frame=data.get('frame')
+            if type(frame) is not int or frame not in frames:raise ValueError('Frame unavailable')
+            path=Path(completed[str(frame)])
+            output=Path(t['output']).resolve()
+            if path.is_symlink() or path.resolve().parent!=output or not path.is_file():raise ValueError('Unsafe preview path')
+            return str(path)
         if not self.control:raise ValueError('Remote control disabled')
         if op in ('start','pause','after') and any(r not in jobs and not r.get('skipped') and r.get('status') in ('等待中','等待重試','渲染中') for r in a.tasks):
             raise ValueError('Start or pause local tasks on the receiving computer')
@@ -158,8 +252,9 @@ class Network:
             if file.suffix!='.log' or file.resolve().parent!=(DATA/'logs').resolve():raise ValueError('No task log')
             return str(file)
         if op=='result_path':
-            output=self.server.cache/'jobs'/job/'output'
-            if t['status']!='完成' or output.resolve()!=Path(t['output']).resolve() or not output.resolve().is_relative_to(self.server.cache):
+            output=Path(t['output'])
+            root=self.server.cache/'jobs'/job/'output'
+            if t['status']!='完成' or not output.resolve().is_relative_to(root.resolve()) or not output.resolve().is_relative_to(self.server.cache):
                 raise ValueError('Only finished network output is available')
             return str(output)
         if op=='info':return t.get('render_settings') or (a.__dict__.get('active_render_settings') if a.current is t else None)
@@ -180,8 +275,17 @@ class Network:
         if op in ('up','down','skip','octane','resume','restart','remove'):
             action={'up':lambda:a.move(-1),'down':lambda:a.move(1),'skip':a.toggle_skip,'octane':a.toggle_local_octane,
                     'resume':a.reset,'restart':a.restart_selected,'remove':a.remove}[op]
+            if op in ('resume','restart'):
+                choice=data.get('output_choice')
+                import output_policy
+                if choice not in ('overwrite','new',None):
+                    raise ValueError('Choose overwrite or a new folder before remote requeue')
             a._peer_target=t
-            try:action()
+            try:
+                action()
+                if op in ('resume','restart') and choice is not None:
+                    output_policy.authorize(t,choice)
+                    a.save()
             finally:a._peer_target=None
         elif op=='cancel':
             if t['status']=='完成':raise ValueError('Already complete')
@@ -257,24 +361,24 @@ class Network:
         except Exception as exc:self.message.set(str(exc))
 
     def draw_cards(self,event=None):
-        from dashboard import box,label,lane,LANES
+        from dashboard import box,label,totals
         c,d=self.cards,self.app.dashboard
-        c.configure(bg=d.base)
-        c.delete('all')
+        c.configure(bg=d.base);c.delete('all')
         w=c.winfo_width()
+        if 'board_view' in self.__dict__:self.board_view.refresh()
         if w<300:return
-        for slot,k in enumerate((0,2,1,3)):
-            l=slot*(w+10)//4+1
-            r=(slot+1)*(w+10)//4-11
-            selected=hasattr(self,'filters') and self.filters.kind==k
-            box(c,l,1,r,76,d.base,d.colors[k] if selected else d.line)
+        rows=list(self.rows.values())
+        done,total=totals(rows)
+        entries=[('全部任務',str(len(rows)),0),('已渲染幀數',f'{done:,} / {total:,}',1),('總幀進度',f'{done/max(1,total):.1%}',3)]
+        for slot,(title,value,k) in enumerate(entries):
+            l=slot*(w+10)//3+1;r=(slot+1)*(w+10)//3-11
+            box(c,l,1,r,76,d.base,d.line)
             c.create_oval(l+15,17,l+22,24,fill=d.colors[k],outline='')
-            label(c,l+31,21,tr(LANES[k]),d.muted)
-            label(c,l+15,51,str(sum(lane(t)==k for t in self.rows.values())),d.text,22,True)
+            label(c,l+31,21,tr(title),d.muted)
+            label(c,l+15,51,value,d.text,22,True)
 
     def select_card(self,e):
-        k=(0,2,1,3)[min(3,max(0,e.x*4//self.cards.winfo_width()))]
-        self.filters.kind=None if self.filters.kind==k else k
+        self.filters.kind=None
         self.filters.apply(True)
 
     def clear_worker(self):
@@ -333,7 +437,9 @@ class Network:
 
     def disconnect(self):
         if self.busy or not self.client:return
-        self.clients.pop(self.client.address,None)
+        address=self.client.address
+        self.clients.pop(address,None)
+        self.monitor_states.pop(address,None)
         self.activate(next(iter(self.clients.values()),None))
 
     def refresh(self):
@@ -355,6 +461,8 @@ class Network:
         self.work(fetch,status_done,failed)
 
     def display(self,state):
+        if self.client:self.monitor_states[self.client.address]=dict(state=state,received=time.monotonic(),offline=False)
+        self.sync_remotes()
         self.active=state['active']
         self.last_state=state
         current=next((r for r in state['rows'] if r['id']==state['active']),{})
@@ -365,13 +473,17 @@ class Network:
         else:self.machine.insert('','end',iid='worker',values=info)
         self.rows={r['id']:r for r in state['rows']}
         self.message.set(state['machine']+'  '+('▶ ' if state['armed'] else 'Ⅱ ')+tr(state['summary']))
+        self.relabel()
+
+    def relabel(self):
         entries=[]
         for i,(key,r) in enumerate(self.rows.items()):
             image=''
-            values=(r['name'],str(r['start'])+'–'+str(r['end']),self.app.task_status(r),self.app.octane_checkmark(r),r['count'],r['attempts'],r['output'])
-            entries.append((key,r['status']=='完成',dict(values=values,image=image,tags=('skipped',) if r['skipped'] else ())))
+            values=(r['name'],str(r['start'])+'–'+str(r['end']),self.app.task_status(r),self.app.octane_checkmark(r),r.get('count',0),r.get('attempts',0),*__import__('render_info').labels(r),r['output'])
+            entries.append((key,r['status']=='完成',dict(values=values,image=image,tags=('skipped',) if r.get('skipped') else ())))
         self.app.update_task_table(self.table,entries,'peer')
         self.filters.update(list(self.rows.values()))
+        if 'board_view' in self.__dict__:self.board_view.refresh()
 
     def zoom_table(self,event):
         self.zoom=max(.6,min(2,round(self.zoom+(.1 if event.delta>0 else -.1),1)))
@@ -404,6 +516,9 @@ class Network:
         task=copy.deepcopy(source)
         if not task:
             self.message.set(tr('請先選擇任務'))
+            return
+        if not a.ui_message('askyesno','派發前檢查',
+                '請先在 Blender 執行 File → External Data → Pack Resources，然後儲存 .blend。\n外部快取、影片等無法內嵌的資源，請放入要傳送的專案資料夾並確認路徑。\nRenderStride 不會自動打包 Blender 資源。已準備好並繼續派發？',parent=self.win):
             return
         peers=list(self.clients.values())
         def ready():
@@ -488,7 +603,9 @@ class Network:
         elif op in ('pause','after'):args['id']=self.active or ''
         elif op=='start':args['schedule']=self.schedule.get().strip()
         elif not row:return
-        if op in ('restart','remove','cancel','pause','start') and not self.app.ui_message('askyesno','網路協作','確認執行遠端操作？',parent=self.win):return
+        if row and row.get('read_only'):
+            self.message.set('此任務僅供查看，請在接收端操作。');return
+        if op in ('remove','cancel','pause','start') and not self.app.ui_message('askyesno','網路協作','確認執行遠端操作？',parent=self.win):return
         if op in ('duplicate','edit'):
             self.editor(row,args)
             return
@@ -517,6 +634,10 @@ class Network:
                 c=self.client
                 self.work(lambda:c.download(row['id'],Path(dest)),lambda path:self.app.open_path(path))
             return
+        if op in ('resume','restart'):
+            choice=self.app.choose_output(row,parent=self.win)
+            if choice is None:return
+            args['output_choice']=choice
         self.command(args)
 
     def command(self,args):
@@ -675,7 +796,8 @@ class Network:
         self.filters.on_draw=self.draw_cards
         f=ttk.Frame(w)
         f.pack(fill='both',expand=True,padx=10)
-        cols=('name','range','state','octane','count','attempts','output')
+        cols=('name','range','state','octane','count','attempts','average','eta','output')
+        self.table_frame=f
         self.table=SmoothTaskTable(f,columns=cols)
         self.filters.table=self.table
         self.table.empty='尚無遠端任務'
@@ -683,7 +805,7 @@ class Network:
         self.table._rowheight=max(48,round(36*self.app.text_percent.get()/100))
         self.table.column('#0',width=0,minwidth=0)
 
-        for col,label,width in zip(cols,['任務','幀範圍','狀態','Octane','完成幀','嘗試','輸出資料夾'],[180,100,140,80,90,70,520]):
+        for col,label,width in zip(cols,['任務','幀範圍','狀態','Octane','完成幀','嘗試','平均秒／幀','ETA','輸出資料夾'],[180,100,140,80,90,70,110,120,360]):
             self.table.column(col,width=width)
             self.table.heading(col,text=label)
         for axis,side,fill in [('x','bottom','x'),('y','right','y')]:
@@ -698,10 +820,24 @@ class Network:
             row=self.table.identify_row(e.y)
             if not row or row==':completed' or getattr(self.table,'pressed_row',None)!=row:return 'break'
             if self.table.identify_column(e.x)=='#4':return self.table_click(e)
-            if self.table.selection()==(row,):self.action('edit')
+            if self.table.selection()==(row,):self.action('download' if self.rows.get(row,{}).get('status')=='完成' else 'edit')
             return 'break'
         self.table.bind('<Double-1>',open_row)
         self.table.apply_theme(**self.app.tree.colors)
         self.table.pack(fill='both',expand=True)
+        from network_board import NetworkBoard
+        self.board_view=NetworkBoard(self,w)
+        modes=line(w)
+        modes.pack(before=self.table_frame)
+        def view(mode):
+            self.board_view.frame.pack_forget();self.table_frame.pack_forget()
+            target=self.board_view.frame if mode=='board' else self.table_frame
+            target.pack(fill='both',expand=True,before=self.network_hint)
+            self.board_view.refresh()
+        button(modes,'任務看板',lambda:view('board'))
+        button(modes,'詳細清單',lambda:view('list'))
+        button(modes,'序列預覽',lambda:self.open_remote_sequence(self.rows.get(next(iter(self.table.selection()),''),{})) if self.table.selection() else None)
+        self.network_hint=ttk.Label(w,text='雙擊任務：設定 · 雙擊已完成任務：下載輸出 · 點縮圖：序列預覽',style='Muted.TLabel')
+        self.network_hint.pack(fill='x',padx=14,pady=4)
         ttk.Label(w,textvariable=self.message,wraplength=980).pack(fill='x',padx=10,pady=8)
         self.app.show_centered(w)

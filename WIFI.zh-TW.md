@@ -1,6 +1,8 @@
 # RenderStride 快速操作指南
 
-[English](WIFI.en.md) · [安裝說明](README.md#quick-start) · Network 1.5.0
+> **派發前請先準備：** 在 Blender 使用 **File → External Data → Pack Resources**，然後儲存 `.blend`。無法內嵌的快取、影片等資源請整理到選定專案資料夾。RenderStride 只傳送檔案，不會自動打包 Blender 資源。
+
+[English](WIFI.en.md) · [安裝說明](README.md#quick-start) · Network 1.6.0
 
 ## 拖曳就能排程｜Drag & Drop
 

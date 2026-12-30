@@ -13,6 +13,8 @@ class TaskViewMixin:
     @staticmethod
     def task_status(task):
         status = task.get('status', '')
+        if task.get('connection_state') in ('offline','stale'):
+            return tr('已斷線' if task['connection_state']=='offline' else '資料過期')
         if task.get('skipped') is True:
             return tr('略過') + ' (' + tr(status) + ')'
         if status in {'等待中', '等待重試'} and task.get('octane_wait'):
@@ -89,7 +91,8 @@ class TaskViewMixin:
                 click(event)
                 return 'break'
             if edit and tree.selection()==(row,) and tree.identify_region(event.x,event.y) in ('tree','cell'):
-                edit()
+                task=next((t for t in self.tasks+self.__dict__.get("remote_cards",[]) if t["id"]==row),None)
+                if task: self.activate_task(task)
             return 'break'
 
         tree.bind('<Button-3>', self.task_context_menu)

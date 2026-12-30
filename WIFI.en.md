@@ -1,6 +1,8 @@
 # RenderStride quick guide
 
-[繁體中文](WIFI.zh-TW.md) · [Installation](README.md#quick-start) · Network 1.5.0
+> **Before dispatch:** In Blender use **File → External Data → Pack Resources**, then save the `.blend`. Collect external caches, videos and resources that cannot be packed inside the selected project folder. RenderStride transfers files; it does not pack Blender resources automatically.
+
+[繁體中文](WIFI.zh-TW.md) · [Installation](README.md#quick-start) · Network 1.6.0
 
 ## Drag & Drop
 

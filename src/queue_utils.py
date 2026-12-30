@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import time
 import uuid
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 PREVIEW_WIDTH = 320
 PREVIEW_HEIGHT = 220
 

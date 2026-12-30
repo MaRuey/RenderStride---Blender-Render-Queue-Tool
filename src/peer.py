@@ -144,11 +144,17 @@ class Worker(http.server.ThreadingHTTPServer):
         if op=='control':
             # Keep this wire protocol independent of desktop callbacks and local CMD.
             action=req.get('action')
-            allowed={'preview','server','start','pause','after','info','cancel','up','down',
+            allowed={'sequence','frame_preview','preview','server','start','pause','after','info','cancel','up','down',
                      'skip','octane','resume','restart','remove','edit','duplicate'}
             if action not in allowed:raise PermissionError('Restricted')
             fields={'op','action','id'}
             if action=='start':fields.add('schedule')
+            if action=='frame_preview':
+                fields.add('frame')
+                if type(req.get('frame')) is not int:raise ValueError('Invalid frame')
+            if action in ('resume','restart'):
+                fields.add('output_choice')
+                if req.get('output_choice') not in ('overwrite','new',None):raise ValueError('Invalid output choice')
             if action in ('edit','duplicate'):fields.update(('name','start','end','use_octane'))
             if body or set(req)-fields:raise PermissionError('Unexpected control data')
             return self.submit(req)
@@ -262,7 +268,7 @@ class Client:
             conn.connect()
             if not secrets.compare_digest(hashlib.sha256(conn.sock.getpeercert(True)).hexdigest(),self.pin):
                 raise ValueError('Worker certificate mismatch')
-            conn.sock.settimeout(600 if op!='status' else 40)
+            conn.sock.settimeout(15 if op=='control' and kw.get('action') in ('preview','sequence','frame_preview') else 40 if op=='status' else 600)
             conn.request('POST','/',json.dumps(dict(op=op,**kw)).encode()+b'\n'+body,{'Authorization':self.token,'X-Device':self.device})
             response=conn.getresponse()
             if response.status!=200:raise PermissionError('Worker rejected connection')

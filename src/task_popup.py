@@ -20,15 +20,19 @@ class TaskPopup:
         w.overrideredirect(True)
         w.transient(owner)
         self.previous=owner.focus_get()
-        x=min(event.x_root,w.winfo_screenwidth()-self.width-4)
-        y=min(event.y_root,w.winfo_screenheight()-self.height-4)
-        w.geometry(f'{self.width}x{self.height}+{max(0,x)}+{max(0,y)}')
+        from popup_position import work_area, clamp
+        area=work_area(event.x_root,event.y_root,w)
+        visible_height=min(self.height,max(80,area[3]-area[1]-8))
+        x,y=clamp(event.x_root,event.y_root,self.width,visible_height,area)
+        w.geometry(f'{self.width}x{visible_height}{x:+d}{y:+d}')
         background=app.dashboard.panel
         if w.tk.call('tk','windowingsystem')=='win32':
             background='#ff00fe'
             w.attributes('-transparentcolor',background)
         self.canvas=c=tk.Canvas(w,bg=background,highlightthickness=0,bd=0)
         c.pack(fill='both',expand=True)
+        c.configure(scrollregion=(0,0,self.width,self.height),yscrollincrement=16)
+        c.bind('<MouseWheel>',lambda e:c.yview_scroll(-int(e.delta/120),'units'))
         self.draw()
         c.bind('<Motion>',self.hover)
         c.bind('<Leave>',lambda e:self.activate(-1))
@@ -43,6 +47,8 @@ class TaskPopup:
         w.deiconify()
         w.lift()
         w.update_idletasks()
+        from popup_position import place
+        place(w,x,y)
         w.grab_set()
         w.focus_force()
         w.bind('<FocusOut>',lambda e:self.close())
@@ -67,8 +73,9 @@ class TaskPopup:
 
     def hit(self,e):
         x=e.x_root-self.win.winfo_rootx()
-        y=e.y_root-self.win.winfo_rooty()
-        if not (0<=x<self.width and 0<=y<self.height):return -2
+        screen_y=e.y_root-self.win.winfo_rooty()
+        if not (0<=x<self.width and 0<=screen_y<self.canvas.winfo_height()):return -2
+        y=self.canvas.canvasy(screen_y)
         return next((i for i,(a,b) in enumerate(self.rows) if a<=y<b and self.items[i] and self.items[i][1]),-1)
 
     def hover(self,e):self.activate(self.hit(e))
@@ -83,6 +90,10 @@ class TaskPopup:
             i=(i+delta)%len(self.rows)
             if self.items[i] and self.items[i][1]:
                 self.activate(i)
+                top,bottom=self.rows[i]
+                y=self.canvas.canvasy(0)
+                if top<y:self.canvas.yview_moveto(top/self.height)
+                elif bottom>y+self.canvas.winfo_height():self.canvas.yview_moveto((bottom-self.canvas.winfo_height())/self.height)
                 return
 
     def click(self,e):
