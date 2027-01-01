@@ -1,9 +1,10 @@
 import tempfile,unittest,os,threading,time,shutil,subprocess,sys
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 import render_queue as app
 from network_ui import Network
-from peer import Worker,Client,safe,CHUNK,digest
+from test_pairing import paired
+from peer import safe,CHUNK,digest
 from test_core import Harness,task,Base
 
 class Transfer(Base):
@@ -14,29 +15,8 @@ class Transfer(Base):
         self.src.mkdir()
         self.row=task(self.src)
         Path(self.row['blend']).write_bytes(b'blend')
-        self.worker=Worker(('127.0.0.1',0),self.root/'cache',None,self.rows.append)
-        self.c=Client('127.0.0.1:'+str(self.worker.server_port),self.worker.invite)
-    def tearDown(self):
-        self.worker.close()
-        super().tearDown()
-    def test_reverse_transfer(self):
-        self.worker.close()
-        approved=[]
-        self.c.wait_for_worker('127.0.0.1',0)
-        self.addCleanup(self.c.close)
-        self.worker=Worker(('127.0.0.1',0),self.root/'reverse',None,self.rows.append,
-                           reverse=self.c.listener.getsockname(),approve=lambda ip:approved.append(ip) or True)
-        self.c.pin,self.c.token=self.worker.invite.split('.')
-        self.test_transfer()
-        self.assertEqual(approved,['127.0.0.1'])
-        endpoint=self.c.listener.getsockname()
-        self.c.close()
-        self.worker.close()
-        self.c.wait_for_worker(*endpoint)
-        self.worker=Worker(('127.0.0.1',0),self.root/'again',None,self.rows.append,
-                           reverse=endpoint,approve=lambda ip:False)
-        self.c.pin,self.c.token=self.worker.invite.split('.')
-        with self.assertRaises(PermissionError):self.c.call('status')
+        self.worker,self.c=paired(self,self.root/'cache',self.rows.append)
+
     def test_transfer(self):
         asset=Path(self.row['blend'])
         for name in ('map.png','backup.blend1','unselected.blend','script.py'):
@@ -71,29 +51,29 @@ class Transfer(Base):
     def test_denied(self):
         for key in ['../a','C:/test','a:/b','a/../../b','/outside','a\\b','NUL.txt']:
             with self.assertRaises(ValueError):safe(self.root,key)
-        self.c.pin='x'
-        with self.assertRaises(ValueError):self.c.call('status')
-        self.c.pin=self.worker.invite.split('.')[0]
-        self.c.token='wrong'
-        with self.assertRaises(Exception):self.c.call('status')
+        self.c.close()
+        with self.assertRaises(PermissionError):self.c.call('status')
         self.assertFalse(self.rows)
 
-@unittest.skipUnless(os.environ.get('DISPLAY') and shutil.which('blender'),'needs Tk and Blender')
+@unittest.skipUnless((os.name=='nt' or os.environ.get('DISPLAY')) and shutil.which('blender'),'needs Tk and Blender')
 class EndToEnd(Base):
     def test_real(self):
         src=self.root/'source'
         src.mkdir()
         row=task(src,'A',1,1)
         subprocess.run(['blender','-b','--factory-startup','-t','2','--python-expr', 'import bpy;s=bpy.context.scene;s.render.engine="CYCLES";s.cycles.samples=1;s.cycles.use_denoising=False;s.render.resolution_x=s.render.resolution_y=32;bpy.ops.wm.save_as_mainfile(filepath='+repr(row['blend'])+')'],check=True,stdout=subprocess.DEVNULL)
-        a=app.App()
+        with patch.object(app.App,'create_tray',return_value=None),patch.object(app.App,'setup_blender'):
+            a=app.App()
+            a.update()
+        a.ui_message=Mock(return_value=False)
         a.update()
         a.blender.set(shutil.which('blender'))
         a.show_network()
         n=a.network
         n.control=False
         n.session='test'
-        w=n.server=Worker(('127.0.0.1',0),self.root/'cache',src,lambda d:n.submit('test',d),approve=lambda ip:True)
-        c=Client('127.0.0.1:'+str(w.server_port),w.invite)
+        w,c=paired(self,self.root/'cache',lambda d:n.submit('test',d),shared=src)
+        n.server=w
         def run(fn):
             import concurrent.futures
             with concurrent.futures.ThreadPoolExecutor() as pool:
@@ -115,7 +95,10 @@ class EndToEnd(Base):
             self.assertFalse(n.handle(None)['summary'])
             previous=dict(a.tasks[0],id='52'*16,peer_session='previous',skipped=True)
             a.tasks.append(previous)
-            self.assertEqual(len(n.handle(None)['rows']),1)
+            visible={r['id']:r for r in n.handle(None)['rows']}
+            self.assertEqual(set(visible),{job,private['id']})
+            self.assertTrue(visible[private['id']]['read_only'])
+            self.assertEqual(visible[private['id']]['blend'],'')
             with self.assertRaises(ValueError):n.handle(dict(action='remove',id=previous['id']))
             a.tasks.remove(previous)
             with self.assertRaises(ValueError):act('pause')
@@ -127,10 +110,13 @@ class EndToEnd(Base):
             act('start')
             deadline=time.monotonic()+35
             while (a.current or a.armed) and time.monotonic()<deadline:a.update();time.sleep(.02)
-            self.assertEqual(a.tasks[0]['status'],'完成',Path(a.tasks[0]['log']).read_text()[-900:])
+            if a.tasks[0]['status']!='完成':
+                log=Path(a.tasks[0].get('log',''))
+                self.fail(log.read_text(encoding='utf8',errors='replace')[-900:] if log.is_file() else str(a.tasks[0]))
             target=run(lambda:c.download(job,self.root))
             self.assertTrue((target/'frame_0001.png').is_file())
         finally:
             n.server=None
             w.close()
+            if a.current is locals().get('private'):a.current=None
             a.close()

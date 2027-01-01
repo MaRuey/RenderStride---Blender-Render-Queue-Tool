@@ -150,7 +150,8 @@ class UITests(unittest.TestCase):
         self.assertFalse(c.find_withtag('full_title'))
 
     def test_three_nodes(self):
-        from peer import Worker
+        from peer import Controller
+        from test_pairing import request
         from network_ui import split_frames
         a=self.app
         a.show_network()
@@ -168,26 +169,24 @@ class UITests(unittest.TestCase):
                 time.sleep(.01)
             self.assertFalse(n.busy)
         base=Path(self.tmp.name)
+        n.hub=Controller('127.0.0.1',0)
+        self.addCleanup(n.hub.close)
         queues=[[],[]]
         for i,rows in enumerate(queues):
             def submit(data,rows=rows):
                 if data is None:return dict(machine='Test',active=None,armed=False,control=False,rows=[],summary='')
                 rows.append(data)
                 return data['id']
-            worker=Worker(('127.0.0.1',0),base/str(i),None,submit,approve=lambda ip:True)
-            self.addCleanup(worker.close)
-            n.address.set('127.0.0.1:'+str(worker.server_port))
-            if i:
-                n.key.set('RS1|'+n.address.get()+'|'+worker.invite)
-                n.address.set('')
-            else:n.key.set(worker.invite)
-            n.connect()
+            worker,client=request(self,base/str(i),submit,hub=n.hub)
+            n.update_devices()
+            n.key.set(worker.code)
+            n.pair()
             wait()
         self.assertEqual(len(n.clients),2,n.message.get())
         n.targets.current(0)
         n.switch(None)
         wait()
-        self.assertEqual(n.client.address,n.targets.get())
+        self.assertEqual(n.client.label,n.targets.get())
         with tempfile.TemporaryDirectory() as temp:
             src=Path(temp)
             row=task(src,'Render',1,10)
@@ -226,6 +225,10 @@ class UITests(unittest.TestCase):
         n.disconnect()
         wait()
         self.assertEqual(len(n.clients),1)
+        self.assertEqual(n.client.call('status')['machine'],'Test')
+        n.stop_controller()
+        self.assertFalse(n.clients)
+        self.assertIsNone(n.client)
 
     def test_board_selection_filter_and_progress(self):
         a=self.app

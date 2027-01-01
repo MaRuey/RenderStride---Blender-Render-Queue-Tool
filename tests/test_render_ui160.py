@@ -98,7 +98,7 @@ class RenderUI160(unittest.TestCase):
 
     def test_authorized_remote_frame_proxy_over_loopback(self):
         from PIL import Image
-        from peer import Worker,Client
+        from test_pairing import paired
         a=self.app;a.show_network();a.update();n=a.network
         folder=Path(self.tmp.name)/'frames';folder.mkdir()
         image=folder/'frame_0001.png';Image.new('RGB',(1280,960),'#63aabb').save(image)
@@ -106,10 +106,7 @@ class RenderUI160(unittest.TestCase):
         t.update(peer_job=True,peer_session='proxy-test',output=str(folder),status='渲染中',
                  completed={'1':str(image)},count=1)
         n.session='proxy-test';n.control=True
-        worker=Worker(('127.0.0.1',0),Path(self.tmp.name)/'worker',None,lambda data:n.submit('proxy-test',data),approve=lambda ip:True)
-        self.addCleanup(worker.close)
-        n.server=worker
-        client=Client('127.0.0.1:'+str(worker.server_port),worker.invite)
+        n.server,client=paired(self,Path(self.tmp.name)/'worker',lambda data:n.submit('proxy-test',data))
         def request(**kwargs):
             results=Queue()
             def run():
@@ -144,6 +141,63 @@ class RenderUI160(unittest.TestCase):
                 self.assertIn('does not pack Blender resources automatically',tr(prompt.call_args.args[2]))
         finally:n.client=None
 
+    def test_receiver_never_listens_without_controller_ip(self):
+        a=self.app
+        a.show_network()
+        n=a.network
+        with patch('network_ui.Worker') as worker:
+            n.callback_ip.set('')
+            n.listen()
+            worker.assert_not_called()
+            self.assertIsNone(n.server)
+            self.assertIn('IP',n.receiver_note.get())
+
+    def test_join_from_receiver_tab(self):
+        from peer import Controller
+        a=self.app
+        a.show_network()
+        n=a.network
+        n.open_settings()
+        def wait(condition):
+            end=time.monotonic()+7
+            while not condition() and time.monotonic()<end:
+                a.update()
+                time.sleep(.02)
+            self.assertTrue(condition(),n.controller_note.get()+' '+n.receiver_note.get())
+        n.controller_ip.set('127.0.0.1')
+        n.callback_ip.set('127.0.0.1')
+        with patch('network_ui.wifi.local',return_value=True),patch('network_ui.Controller',side_effect=lambda ip:Controller(ip,0)):
+            n.host_button.invoke()
+            self.addCleanup(n.hub.close)
+            n.tabs.select(1)
+            with patch('network_ui.PORT',n.hub.address[1]):
+                n.listen_button.invoke()
+            self.addCleanup(n.server.close)
+        wait(lambda:n.requests and n.invite.get())
+        self.assertFalse(n.clients)
+        n.tabs.select(0)
+        n.key.set(n.invite.get())
+        def approve():
+            dialog=a.grab_current()
+            if dialog is None:
+                a.after(30,approve)
+                return
+            children=[dialog]
+            for widget in children:
+                children.extend(widget.winfo_children())
+                if getattr(widget,'_raw_text',None)=='允許連線':
+                    widget.invoke()
+                    return
+            dialog.destroy()
+        a.after(30,approve)
+        n.pair_controls[1].invoke()
+        wait(lambda:len(n.clients)==1 and not n.invite.get())
+        self.assertFalse(n.last_state['control'])
+        self.assertEqual(n.devices.size(),1)
+        n.disconnect_selected()
+        wait(lambda:n.server is None)
+        n.stop_controller()
+
     def test_receive_folder_is_local_and_persisted(self):
         import tempfile
         import render_queue
@@ -152,8 +206,9 @@ class RenderUI160(unittest.TestCase):
         n=a.network
         with tempfile.TemporaryDirectory() as folder, patch.object(a,'ui_message',return_value=True),patch('network_ui.Worker') as worker:
             n.storage.set(folder)
-            n.bind.set('127.0.0.1')
+            n.callback_ip.set('192.168.0.116')
             n.listen()
+            self.assertEqual((render_queue.DATA/'callback-ip.txt').read_text(encoding='utf8'),'192.168.0.116')
             self.assertEqual(worker.call_args.args[1],Path(folder).resolve())
             self.assertEqual(worker.call_args.args[2],'')
             self.assertEqual(Path((render_queue.DATA/'receive-folder.txt').read_text(encoding='utf8')),Path(folder).resolve())

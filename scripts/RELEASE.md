@@ -16,8 +16,8 @@
 確認測試通過，且 main 已推送。從專案根目錄使用 PowerShell 執行下列指令。若版本已改，請同步替換 Tag。不要重複使用已發行的 Tag。
 
 ```powershell
-git tag v1.8.0
-git push origin v1.8.0
+git tag v1.9.0
+git push origin v1.9.0
 ```
 
 推送 v 開頭的 Tag 會檢查它是否等於 `v` 加上 `src/queue_utils.py` 的 APP_VERSION。只接受三段數字的正式版號。測試、打包、解壓啟動與校驗通過後，才會建立附有 ZIP 和校驗檔的草稿。確認 This is a pre-release 未勾選。前往 Releases 檢查說明及附件，確認後自行按 Publish release。請勿先手動建立同名 Release。
@@ -37,14 +37,14 @@ py -3.13 -m venv .venv
 成功後的 ZIP 和 SHA-256 檔位於 dist。此命令不會上傳或發布。打包版包含 Python、Pillow、cryptography 及 Blender Worker，需另裝 Blender。根目錄原有的 EXE 仍是依賴本機 Python 的啟動器。
 
 
-## 1.8.0 交付方式
+## 1.9.0 交付方式
 
 完成修改及測試後由使用者自行提交、推送，並推送版本 Tag 觸發上述草稿發行流程。助理不自動 commit、push、本機打包或公開發行。
 
 ```powershell
 git add .github/workflows/release.yml launch.pyw scripts src tests README.md CHANGELOG.md NEXT.md MANIFEST.sha256 START_HERE.txt WIFI.en.md WIFI.zh-TW.md scripts/RELEASE.md
-git commit -m "feat: release RenderStride 1.8.0 with selective remote dispatch"
+git commit -m "feat: release RenderStride 1.9.0 with receiver-initiated pairing"
 git push origin main
-git tag v1.8.0
-git push origin v1.8.0
+git tag v1.9.0
+git push origin v1.9.0
 ```

@@ -607,7 +607,7 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         ttk.Label(row,text=title,font=(self.faces[1],-18),wraplength=440).pack(side='left')
         ttk.Separator(parent).pack(fill='x',pady=(0,14))
 
-    def ui_message(self, kind, title, message, parent=None):
+    def ui_message(self, kind, title, message, parent=None, *, choices=None, expires=None):
         parent = parent or self
         if 'theme_button' not in self.__dict__:
             return getattr(messagebox, kind)(tr(title), tr(message), parent=parent)
@@ -630,8 +630,11 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
             dialog.destroy()
 
         if kind == 'askyesno':
-            ttk.Button(buttons, text='是', style='Primary.TButton', command=accept).pack(side='left', padx=(0, 6))
-            focus = ttk.Button(buttons, text='否', command=dialog.destroy)
+            yes,no=choices or ('是','否')
+            ttk.Button(buttons, text=yes, style='Primary.TButton', command=accept).pack(side='left', padx=(0, 6))
+            focus = ttk.Button(buttons, text=no, command=dialog.destroy)
+            if expires is not None:
+                dialog.after(max(1,int(1000*(expires-time.monotonic()))),dialog.destroy)
         else:
             focus = ttk.Button(buttons, text='確定', style='Primary.TButton', command=accept)
         focus.pack(side='left')
@@ -2858,7 +2861,9 @@ class App(QueueEditMixin, TaskViewMixin, tk.Tk):
         if self.armed and not self.ui_message('askyesno', '取消排程並關閉', '關閉工具會取消等待中的排程。確定關閉？', parent=self):
             return
         self._closing=True
-        if self.__dict__.get('network') and self.network.server:self.network.listen()
+        if self.__dict__.get('network'):
+            self.network.stop_controller()
+            self.network.stop_receiver()
         try:
             for timer in self.tk.splitlist(self.tk.call('after','info')):self.tk.call('after','cancel',timer)
         except Exception:pass

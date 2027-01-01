@@ -1,6 +1,8 @@
-"""Opt-in direct worker. TLS certificate pin and a per-session invitation."""
-import base64, hashlib, http.client, http.server, json, os, re, secrets, shutil, socket, ssl, threading
-import select, time
+"""Receiver-initiated sessions. Only the controller listens."""
+import base64, hashlib, json, os, re, secrets, shutil, socket, ssl, threading, time
+from collections import deque
+from select import select
+from wifi import local
 from pathlib import Path, PureWindowsPath
 from datetime import datetime, timezone, timedelta
 from tempfile import TemporaryDirectory
@@ -87,102 +89,192 @@ def certificate():
         ctx.load_cert_chain(file)
     return ctx,cert.fingerprint(hashes.SHA256()).hex()
 
-class Worker(http.server.ThreadingHTTPServer):
-    def __init__(self, address, cache, shared, submit, *, approve=None, reverse=None):
-        if address[0]!='127.0.0.1' and approve is None:
-            raise PermissionError('Device approval required')
-        self.approve = approve
-        self.pair_lock = threading.Lock()
-        self.bound_peer = None
-        self.pair_expiry = __import__('time').monotonic()+600
-        self.session_id = secrets.token_hex(16)
+PORT=47921
+PAIR_SECONDS=600
+
+def configure_tls(ctx):
+    # Python ssl exposes tls-unique for TLS 1.2, not tls-exporter for TLS 1.3.
+    ctx.minimum_version=ctx.maximum_version=ssl.TLSVersion.TLSv1_2
+    ctx.set_ciphers('ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256')
+    ctx.options |= ssl.OP_NO_TICKET | ssl.OP_NO_RENEGOTIATION
+
+def pairing_code(conn):
+    # Short authentication string for manual comparison, never sent on the wire.
+    binding=conn.get_channel_binding('tls-unique')
+    if not binding or conn.session_reused:raise PermissionError('Fresh TLS session required')
+    tag=hashlib.sha256(b'RenderStride 1.9 pairing\0'+binding).digest()
+    return f"{int.from_bytes(tag,'big')%100000000:08d}"
+
+def send_packet(conn,data):
+    if not 0<len(data)<=16*CHUNK:raise ValueError('Invalid message size')
+    conn.sendall(len(data).to_bytes(4,'big')+data)
+
+def receive(conn,limit=16*CHUNK):
+    def read(n):
+        buf=bytearray()
+        while len(buf)<n:
+            part=conn.recv(min(65536,n-len(buf)))
+            if not part:raise ConnectionError('Disconnected')
+            buf.extend(part)
+        return bytes(buf)
+    size=int.from_bytes(read(4),'big')
+    if not 0<size<=limit:raise ValueError('Invalid message size')
+    return read(size)
+
+def interrupt(conn):
+    if conn is None:return
+    # Wake recv without releasing the Windows handle while TLS still uses it.
+    try:socket.socket.shutdown(conn,socket.SHUT_RDWR)
+    except OSError:pass
+
+class Controller:
+    def __init__(self,ip,port=PORT):
+        if not (local(ip) or ip=='127.0.0.1'):raise ValueError('Private network only')
+        self.ctx,_=certificate()
+        configure_tls(self.ctx)
+        self.lock=threading.Lock()
+        self.connections={}
+        self.pending={}
+        self.closed=False
+        self.listener=socket.create_server((ip,port),backlog=16)
+        self.address=self.listener.getsockname()
+        self.listener.settimeout(.15)
+        self.thread=threading.Thread(target=self.accept,daemon=True)
+        self.thread.start()
+
+    def accept(self):
+        arrivals=deque()
+        while not self.closed:
+            try:raw,(ip,_)=self.listener.accept()
+            except TimeoutError:continue
+            except OSError:return
+            now=time.monotonic()
+            while arrivals and now-arrivals[0]>10:arrivals.popleft()
+            with self.lock:
+                if self.closed or not (local(ip) or ip=='127.0.0.1') or len(arrivals)>=32 or len(self.connections)>=40:
+                    raw.close()
+                    continue
+                arrivals.append(now)
+                raw.settimeout(6)
+                try:conn=self.ctx.wrap_socket(raw,server_side=True,do_handshake_on_connect=False)
+                except OSError:
+                    raw.close()
+                    continue
+                guard=self.connections[conn]=threading.RLock()
+            threading.Thread(target=self.register,args=(conn,ip,guard),daemon=True).start()
+
+    def register(self,conn,ip,guard):
+        try:
+            with guard:
+                if self.closed:return
+                conn.do_handshake()
+                hello=receive(conn,160).decode('utf8')
+            name=hello.removeprefix('RS19|')
+            if not hello.startswith('RS19|') or not name.strip() or len(name)>32 or not name.isprintable():
+                raise ValueError('Invalid receiver')
+            client=Client(self,conn,ip,name,guard)
+            with self.lock:
+                if self.closed or len(self.pending)>=12:raise ConnectionError('Busy')
+                self.pending[client.address]=client
+        except (OSError,ValueError):
+            self.drop(conn)
+
+    def drop(self,conn):
+        with self.lock:guard=self.connections.pop(conn,None)
+        if guard is None:return
+        interrupt(conn)
+        def finish():
+            with guard:conn.close()
+        if guard.acquire(False):
+            try:conn.close()
+            finally:guard.release()
+        else:threading.Thread(target=finish,daemon=True).start()
+
+    def requests(self):
+        with self.lock:items=list(self.pending.values())
+        for c in items:
+            if not c.lock.acquire(False):continue
+            try:
+                if not c.closed and not c.paired and (time.monotonic()>=c.expires or select([c.conn],[],[],0)[0]):
+                    c.close()
+            except (ValueError,OSError):c.close()
+            finally:c.lock.release()
+        return [c for c in items if not c.closed]
+
+    def close(self):
+        with self.lock:
+            self.closed=True
+            self.pending.clear()
+            sockets=list(self.connections)
+        self.thread.join()
+        self.listener.close()
+        for conn in sockets:self.drop(conn)
+
+class Worker:
+    def __init__(self,controller,cache,shared,submit,*,approve,name):
+        if not (local(controller[0]) or controller[0]=='127.0.0.1'):raise ValueError('Private network only')
+        self.controller=controller
+        self.public_name=name
+        self.approve=approve
+        self.bound_peer=None
+        self.session_id=secrets.token_hex(16)
         self.cache=Path(cache).resolve()
-        self.blobs=self.cache/'files'
-        if approve:self.blobs=self.blobs/self.session_id
+        self.blobs=self.cache/'files'/self.session_id
         self.shared=Path(shared).resolve() if shared else None
         self.submit=submit
         self.lock=threading.Lock()
-        self.limit=threading.BoundedSemaphore(6)
         self.remaining=20*1024**3
         self.closed=False
+        self.code=''
+        self.error=''
+        self.conn=None
         self.cache.mkdir(parents=True,exist_ok=True)
-        self.ctx,pin=certificate()
-        self.token=secrets.token_urlsafe(32)
-        self.invite=pin+'.'+self.token
-        self.reverse=reverse
-        super().__init__(address,Handler,bind_and_activate=not reverse)
-        if reverse:
-            self.server_port=address[1]
-            for _ in range(3):
-                threading.Thread(target=self.connect_back,daemon=True).start()
-        else:
-            threading.Thread(target=self.serve_forever,daemon=True).start()
+        threading.Thread(target=self.run,daemon=True).start()
 
-    def connect_back(self):
-        # Each HTTP request uses a fresh socket. Keep spare connections for polling.
-        while not self.closed and self.invite_valid():
-            try:
-                with socket.create_connection(self.reverse,4,source_address=(self.server_address[0],0)) as sock:
-                    while not self.closed:
-                        if not self.invite_valid():return
-                        if select.select([sock],[],[],0.5)[0]:
-                            if not sock.recv(1,socket.MSG_PEEK):
-                                if self.bound_peer:return
-                                break
-                            self.finish_request(sock,self.reverse)
-                            break
-                    if self.bound_peer and sock.fileno()==-1:continue
-            except OSError:
-                if self.bound_peer:return
-            time.sleep(1)
-
-    def invite_valid(self):
-        return self.bound_peer is not None or (self.invite and time.monotonic()<self.pair_expiry)
-
-    def process_request(self,request,address):
-        from wifi import local
-        if (address[0]!='127.0.0.1' and not local(address[0])) or not self.limit.acquire(False):
-            self.shutdown_request(request)
-            return
-        super().process_request(request,address)
-
-    def process_request_thread(self,request,address):
-        try:super().process_request_thread(request,address)
-        finally:self.limit.release()
-
-    def finish_request(self,request,address):
-        request.settimeout(60)
+    def run(self):
         try:
-            with self.ctx.wrap_socket(request,server_side=True) as conn:
-                super().finish_request(conn,address)
-        except (ConnectionError,ssl.SSLError,TimeoutError):pass
+            ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname=False
+            ctx.verify_mode=ssl.CERT_NONE
+            configure_tls(ctx)
+            with socket.create_connection(self.controller,8) as raw:
+                with ctx.wrap_socket(raw) as conn:
+                    self.conn=conn
+                    if self.closed:return
+                    send_packet(conn,('RS19|'+self.public_name).encode())
+                    self.expires=time.monotonic()+PAIR_SECONDS
+                    self.code=pairing_code(conn)
+                    conn.settimeout(PAIR_SECONDS)
+                    if receive(conn,16)!=b'pair':raise PermissionError('Pairing declined')
+                    if time.monotonic()>=self.expires or self.closed:return
+                    if not self.approve(self.controller[0]) or self.closed or time.monotonic()>=self.expires:
+                        raise PermissionError('Pairing declined')
+                    self.bound_peer=(self.controller[0],self.session_id)
+                    self.code=''
+                    conn.settimeout(90)
+                    send_packet(conn,b'approved')
+                    while not self.closed:
+                        packet=receive(conn)
+                        header,_,body=packet.partition(b'\n')
+                        try:
+                            value=self.process(json.loads(header),body)
+                            response=json.dumps({'value':value}).encode()
+                        except Exception as exc:response=json.dumps({'error':str(exc)[:1024]}).encode()
+                        send_packet(conn,response)
+        except (OSError,ValueError) as exc:
+            if not self.closed:
+                self.error='已中斷連線' if self.bound_peer else '配對逾時，請重新申請' if self.code and isinstance(exc,TimeoutError) else '配對已取消，請重新申請' if self.code else '無法加入，請確認主控已啟用及 IP 正確'
+        finally:
+            self.closed=True
+            self.code=''
 
     def close(self):
         self.closed=True
-        self.token=secrets.token_urlsafe(32)
-        if not self.reverse:self.shutdown()
-        self.server_close()
-
-    def authorize(self, token, ip, client_id):
-        if not self.approve:
-            return not self.closed and secrets.compare_digest(self.token,token)
-        with self.pair_lock:
-            if self.closed or not secrets.compare_digest(self.token,token):
-                return False
-            if self.bound_peer:
-                return self.bound_peer==(ip,client_id)
-            if not re.fullmatch('[a-f0-9]{48}',client_id) or __import__('time').monotonic()>self.pair_expiry:
-                return False
-            if not self.approve(ip) or self.closed:
-                self.invite=''
-                self.token=secrets.token_urlsafe(32)
-                return False
-            self.bound_peer=(ip,client_id)
-            self.invite=''
-            return True
+        self.code=''
+        interrupt(self.conn)
 
     def process(self,req,body):
-        if self.closed:raise PermissionError('Disconnected')
+        if self.closed or not self.bound_peer:raise PermissionError('Disconnected')
         op=req['op']
         if op=='log':
             path=Path(self.submit(dict(action='log_path',id=req['id'])))
@@ -249,12 +341,11 @@ class Worker(http.server.ThreadingHTTPServer):
             if not re.fullmatch('[0-9a-f]{32}',job):raise ValueError('Invalid job')
             base=self.cache/'jobs'/job
             base.mkdir(parents=True,exist_ok=True)
-            if self.approve:
-                owner=base/'.session'
-                if owner.exists():
-                    if owner.read_text()!=self.session_id:raise PermissionError('Different session')
-                elif any(base.iterdir()):raise PermissionError('Job already exists')
-                else:owner.write_text(self.session_id)
+            owner=base/'.session'
+            if owner.exists():
+                if owner.read_text()!=self.session_id:raise PermissionError('Different session')
+            elif any(base.iterdir()):raise PermissionError('Job already exists')
+            else:owner.write_text(self.session_id)
             if req['files'] is None:
                 if not self.shared:raise ValueError('Shared project folder not configured')
                 project=self.shared
@@ -283,68 +374,56 @@ class Worker(http.server.ThreadingHTTPServer):
             row.update(blend=str(blend),output=str(base/'output'),id=job)
             return self.submit(row)
 
-class Handler(http.server.BaseHTTPRequestHandler):
-    def log_message(self,*args):pass
-    def do_POST(self):
-        if not self.server.authorize(self.headers.get('Authorization',''),self.client_address[0],self.headers.get('X-Device','')):
-            length=self.headers.get('Content-Length','')
-            if length.isdigit() and len(length)<5:self.rfile.read(int(length))
-            self.send_error(403)
-            return
-        try:
-            n=int(self.headers['Content-Length'])
-            if not 0<n<=16*CHUNK:raise ValueError('Request size limit')
-            raw=self.rfile.read(n)
-            header,_,body=raw.partition(b'\n')
-            result={'value':self.server.process(json.loads(header),body)}
-        except Exception as exc:result={'error':str(exc)}
-        data=json.dumps(result).encode()
-        self.send_response(200)
-        self.send_header('Content-Length',str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
 class Client:
-    listener=None
-
-    def wait_for_worker(self,ip,port):
-        self.listener=socket.create_server((ip,port),backlog=6)
-        self.closed=False
-        self.listener.settimeout(20)
+    """One accepted TLS session, with serialized request/response pairs."""
+    def __init__(self,hub,conn,ip,name,guard):
+        self.hub,self.conn=hub,conn
+        self.address=ip+' · '+secrets.token_hex(6)
+        self.name=name
+        self.label=f'{name} · {self.address[-6:]}'
+        self.expires=time.monotonic()+PAIR_SECONDS
+        self.lock=guard
+        self.closed=self.paired=False
+        self.attempts=0
 
     def close(self):
         self.closed=True
-        if self.listener:self.listener.close()
+        with self.hub.lock:self.hub.pending.pop(self.address,None)
+        self.hub.drop(self.conn)
 
-    def __init__(self,address,invite):
-        self.closed=False
-        self.device=secrets.token_hex(24)
-        self.address=address
-        self.pin,self.token=invite.split('.')
+    def pair(self,code):
+        with self.lock:
+            if self.paired or self.closed or self.hub.closed:raise PermissionError('Invalid session')
+            if time.monotonic()>=self.expires:
+                self.close()
+                raise TimeoutError('Pairing expired')
+            code=code.replace('-','').replace(' ','')
+            if not re.fullmatch('[0-9]{8}',code) or not secrets.compare_digest(code,pairing_code(self.conn)):
+                self.attempts+=1
+                if self.attempts>=3:self.close()
+                raise PermissionError('配對碼不符')
+            with self.hub.lock:self.hub.pending.pop(self.address,None)
+            try:
+                self.conn.settimeout(min(90,max(.1,self.expires-time.monotonic())))
+                send_packet(self.conn,b'pair')
+                if receive(self.conn,16)!=b'approved' or time.monotonic()>=self.expires:
+                    raise PermissionError('Pairing declined')
+                self.paired=True
+            except (OSError,ValueError):
+                self.close()
+                raise PermissionError('配對已取消，請重新申請') from None
+
     def call(self,op,body=b'',**kw):
-        if self.closed:raise ConnectionError('Disconnected')
-        ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname=False
-        ctx.verify_mode=ssl.CERT_NONE
-        conn=http.client.HTTPSConnection(self.address,timeout=6,context=ctx)
-        try:
-            if self.listener:
-                from wifi import local
-                raw,(ip,_)=self.listener.accept()
-                with raw:
-                    if not (local(ip) or ip=='127.0.0.1'):raise PermissionError('Private network only')
-                    raw.settimeout(6)
-                    conn.sock=ctx.wrap_socket(raw)
-            else:conn.connect()
-            if not secrets.compare_digest(hashlib.sha256(conn.sock.getpeercert(True)).hexdigest(),self.pin):
-                raise ValueError('Worker certificate mismatch')
-            conn.sock.settimeout(15 if op=='control' and kw.get('action') in ('preview','sequence','frame_preview') else 40 if op=='status' else 600)
-            conn.request('POST','/',json.dumps(dict(op=op,**kw)).encode()+b'\n'+body,{'Authorization':self.token,'X-Device':self.device})
-            response=conn.getresponse()
-            if response.status!=200:raise PermissionError('Worker rejected connection')
-            if response.length is None or not 0<response.length<=16*CHUNK:
-                raise ValueError('Invalid response size')
-            result=json.loads(response.read())
+        with self.lock:
+            if self.closed or self.hub.closed or not self.paired:raise PermissionError('Disconnected')
+            try:
+                self.conn.settimeout(60)
+                send_packet(self.conn,json.dumps(dict(op=op,**kw)).encode()+b'\n'+body)
+                result=json.loads(receive(self.conn))
+                if not isinstance(result,dict):raise ValueError('Invalid response')
+            except (OSError,ValueError):
+                self.close()
+                raise
             if 'error' in result:raise ValueError(result['error'])
             value=result['value']
             if op=='status' and isinstance(value,dict):
@@ -368,7 +447,7 @@ class Client:
                 if not isinstance(value,list) or len(value)>4096 or any(type(f) is not int or abs(f)>1048574 for f in value):
                     raise ValueError('Invalid remote frames')
             return value
-        finally:conn.close()
+
     def send(self,task,root,copy,job,progress,confirmed=None):
         root=Path(root).resolve()
         relative=Path(task['blend']).resolve().relative_to(root).as_posix()

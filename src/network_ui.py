@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import filedialog
 from ui_text import ttk,tr
 from control_ui import Filters
-from peer import Worker,Client,safe,blend_manifest,check_proxy
+from peer import Worker,Controller,PORT,safe,blend_manifest,check_proxy
 import wifi,json
 
 def receive_folder(data,value):
@@ -24,15 +24,6 @@ def receiver_status(client):
     if not isinstance(state,dict):raise ValueError('Invalid receiver status')
     return state
 
-def pairing_details(address, key):
-    if key.startswith(('RS1|','RSR|')):
-        _,address,key=key.split('|',2)
-    ip,_,port=address.partition(':')
-    if not (wifi.local(ip) or ip=='127.0.0.1') or not port.isdecimal() or not 1024<=int(port)<=65535:
-        raise ValueError(tr('請貼上配對資訊或填寫接收方的 IP:Port'))
-    if key.count('.')!=1:raise ValueError(tr('請貼上配對資訊或填寫接收方的 IP:Port'))
-    return address,key
-
 def split_frames(start,end,workers):
     if workers<1 or end-start+1<workers:raise ValueError(tr('影格數少於電腦數'))
     size,extra=divmod(end-start+1,workers)
@@ -49,6 +40,9 @@ class Network:
         self.inbox=queue.Queue(32)
         self.results=queue.Queue()
         self.server=None
+        self.hub=None
+        self.requests=[]
+        self.next_devices=0
         self.session=None
         self.busy=False
         self.last=0
@@ -71,17 +65,22 @@ class Network:
     def poll(self):
         try:
             self.poll_monitors()
+            if hasattr(self,"panel") and time.monotonic()>=self.next_devices:
+                self.next_devices=time.monotonic()+.4
+                self.update_devices()
             for _ in range(6):
                 try:session,data,out=self.inbox.get_nowait()
                 except queue.Empty:break
                 try:
                     if session!=self.session or not self.server:raise ValueError('Disconnected')
                     if isinstance(data,tuple):
-                        self.invite.set('')
                         scope=tr('控制與下載') if self.control else tr('僅傳送')
-                        ok=self.app.ui_message('askyesno','核准裝置',f"{data[0]}  ·  {scope}\n"+tr('只允許你認識的電腦。是否配對？'),parent=self.app)
-                        if self.server and self.server.reverse:
-                            self.message.set(('ON  '+data[0]+'  '+scope) if ok else tr('已拒絕，請停止接收後重新配對'))
+                        code=self.server.code
+                        prompt=f"{data[0]}  ·  {scope}\n{code[:4]}-{code[4:]}\n"+tr('請核對主控畫面上的配對碼。相同才允許連線。')
+                        deadline=min(self.server.expires,time.monotonic()+85)
+                        parent=self.panel if self.panel.winfo_viewable() else self.app
+                        ok=self.app.ui_message('askyesno','核准裝置',prompt,parent=parent,
+                                               choices=('允許連線','拒絕'),expires=deadline)
                         self.audit('approved' if ok else 'denied',data[0])
                         out.put(ok)
                     else:
@@ -165,7 +164,7 @@ class Network:
     def submit(self,session,data):
         out=queue.Queue(1)
         self.inbox.put_nowait((session,data,out))
-        result=out.get(timeout=30)
+        result=out.get(timeout=90 if isinstance(data,tuple) else 30)
         if isinstance(result,Exception):raise result
         if isinstance(data,dict) and data.get('action')=='frame_preview':
             from PIL import Image
@@ -339,19 +338,18 @@ class Network:
             self.results.put((done,result,on_error))
         threading.Thread(target=run,daemon=True).start()
 
+    def stop_receiver(self):
+        server=self.server
+        self.server=self.session=None
+        if server:server.close()
+        self.invite.set('')
+        self.receiver_note.set('')
+        for widget in self.storage_controls:widget.configure(state='normal')
+        self.listen_button.configure(text='申請加入')
+
     def listen(self):
         if self.server:
-            server=self.server
-            self.session=self.server=None
-            threading.Thread(target=server.close,daemon=True).start()
-            self.invite.set('')
-            self.bind.configure(state='normal')
-            self.port_entry.configure(state='normal')
-            self.callback_entry.configure(state='normal')
-            for widget in self.storage_controls:widget.configure(state='normal')
-            self.allow_box.configure(state='normal')
-            self.listen_button.configure(text='開始接收')
-            self.message.set('OFF')
+            self.stop_receiver()
             return
         try:
             from render_queue import DATA
@@ -363,33 +361,146 @@ class Network:
                 raise ValueError('Choose a dedicated project folder')
             if shared and (cache.is_relative_to(Path(shared).resolve()) or Path(shared).resolve().is_relative_to(cache)):
                 raise ValueError(tr('接收位置與共用目錄不可重疊'))
-            if not self.app.ui_message('askyesno','網路協作','只將密鑰交給可信任的使用者。對方可傳送專案並查看網路任務。開放控制後，對方可啟動佇列、操作網路任務及下載輸出。',parent=self.win):return
+            target=self.callback_ip.get().strip()
+            if not wifi.local(target):raise ValueError(tr('請填入主控電腦的區網 IP'))
+            self.save_alias()
             session=secrets.token_hex(12)
             self.control=self.allow.get()
-            ip=self.bind.get().strip()
-            if not (wifi.local(ip) or ip=='127.0.0.1'):raise ValueError('Choose a private IPv4 address')
-            if not 1024<=int(self.port.get())<=65535:raise ValueError('Port 1024–65535')
-            self.save_alias()
-            target=self.callback_ip.get().strip()
-            if target and not wifi.local(target):raise ValueError('Enter the controller private IPv4 address')
-            reverse=(target,int(self.port.get())) if target else None
-            self.server=Worker((ip,int(self.port.get())),cache,shared,lambda d:self.submit(session,d),approve=lambda addr:self.submit(session,(addr,)),reverse=reverse)
+            self.server=Worker((target,PORT),cache,shared,lambda d:self.submit(session,d),
+                               approve=lambda addr:self.submit(session,(addr,)),name=self.alias.get())
             self.session=session
-            mode='RSR' if reverse else 'RS1'
-            self.invite.set(f'{mode}|{ip}:{self.server.server_port}|{self.server.invite}')
-            self.callback_entry.configure(state='disabled')
             for widget in self.storage_controls:widget.configure(state='disabled')
-            self.server.public_name=self.alias.get()
-            self.bind.configure(state='disabled')
-            self.port_entry.configure(state='disabled')
-            self.allow_box.configure(state='disabled')
-            self.listen_button.configure(text='停止接收')
-            self.message.set('ON  '+self.bind.get()+':'+self.port.get()+('  + Control' if self.control else '  Receive only'))
-            if reverse:self.message.set(tr('等待主控方')+' '+target+':'+self.port.get())
+            self.listen_button.configure(text='取消申請')
+            self.receiver_note.set('正在加入…')
             self.storage.set(str(cache))
+            (DATA/'callback-ip.txt').write_text(target,encoding='utf8')
             (DATA/'receive-folder.txt').write_text(str(cache),encoding='utf8')
-        except ImportError:self.message.set('python -m pip install cryptography')
-        except Exception as exc:self.message.set(str(exc))
+        except Exception as exc:self.receiver_note.set(str(exc))
+
+    def update_devices(self):
+        worker=self.server
+        if worker:
+            if worker.closed:
+                self.stop_receiver()
+                self.receiver_note.set(worker.error or '已中斷連線')
+            elif worker.bound_peer:
+                self.invite.set('')
+                self.listen_button.configure(text='中斷連線')
+                self.receiver_note.set(tr('已連線')+'  '+worker.controller[0])
+            elif worker.code:
+                code=worker.code
+                remaining=max(0,int(worker.expires-time.monotonic()))
+                self.invite.set(code[:4]+'-'+code[4:])
+                self.receiver_note.set(tr('將配對碼交給主控方，再核准連線。')+f'  {remaining//60}:{remaining%60:02}')
+        incoming=self.hub.requests() if self.hub else []
+        if incoming!=self.requests:
+            current=self.pending.current()
+            selected=self.requests[current] if 0<=current<len(self.requests) else None
+            self.requests=incoming
+            self.pending.configure(values=[c.label for c in incoming])
+            if selected not in incoming:
+                self.key.set('')
+                self.pending.set(tr('尚無加入申請') if not incoming else '')
+            if incoming:self.pending.current(incoming.index(selected) if selected in incoming else 0)
+        for widget in self.pair_controls:
+            widget.configure(state='normal' if incoming and not self.busy else 'disabled')
+        entries=[]
+        for addr,client in list(self.clients.items()):
+            state=self.monitor_states.get(addr,{})
+            if getattr(client,'closed',False) is True and not self.busy:
+                self.remove_client(client)
+                continue
+            status=state.get('state',{})
+            text='已離線' if state.get('offline') else '渲染中' if status.get('active') else '閒置'
+            entries.append(self.peer_label(client)+'    '+tr(text))
+        if tuple(entries)!=self.devices.get(0,'end'):
+            idx=self.devices.curselection()
+            selected=self.device_ids[idx[0]] if idx else None
+            self.devices.delete(0,'end')
+            for entry in entries:self.devices.insert('end',entry)
+            if selected in self.clients:self.devices.selection_set(list(self.clients).index(selected))
+            elif len(entries)==1:self.devices.selection_set(0)
+        self.device_ids=list(self.clients)
+
+    def toggle_controller(self):
+        if self.hub:
+            self.stop_controller()
+            return
+        try:
+            ip=self.controller_ip.get()
+            if not wifi.local(ip):raise ValueError(tr('找不到區網 IP'))
+            self.hub=Controller(ip)
+        except ImportError:
+            self.controller_note.set('主控服務需要 cryptography，請先安裝。')
+            return
+        except OSError:
+            self.controller_note.set('主控啟動失敗，請確認 IP 與 TCP 47921 是否可用。')
+            return
+        except ValueError as exc:
+            self.controller_note.set(str(exc))
+            return
+        self.controller_ip.configure(state='disabled')
+        self.host_button.configure(text='停止主控')
+        self.controller_note.set('主控已啟用，請將上方 IP 告知接收方。')
+
+    def stop_controller(self):
+        if not self.hub:return
+        self.hub.close()
+        self.hub=None
+        self.clients.clear()
+        self.monitor_states.clear()
+        self.activate(None)
+        self.sync_remotes()
+        self.host_button.configure(text='啟用主控')
+        self.controller_ip.configure(state='readonly')
+        self.controller_note.set('啟用主控後，請接收方申請加入。')
+        self.update_devices()
+
+    def remove_client(self,client):
+        client.close()
+        self.clients.pop(client.address,None)
+        self.monitor_states.pop(client.address,None)
+        if client is self.client:self.activate(next(iter(self.clients.values()),None))
+        else:self.targets.configure(values=[c.label for c in self.clients.values()])
+        self.controller_note.set(tr('已中斷連線')+'  '+client.name)
+        self.sync_remotes()
+
+    def disconnect_selected(self):
+        idx=self.devices.curselection()
+        if idx and idx[0]<len(self.device_ids):
+            client=self.clients.get(self.device_ids[idx[0]])
+            if client:self.remove_client(client)
+
+    def pair(self,reject=False):
+        index=self.pending.current()
+        if self.busy or not 0<=index<len(self.requests):return
+        client=self.requests[index]
+        code=self.key.get().strip()
+        self.key.set('')
+        if reject:
+            client.close()
+            self.controller_note.set('已拒絕')
+            self.update_devices()
+            return
+        digits=code.replace('-','').replace(' ','')
+        if not (len(digits)==8 and digits.isascii() and digits.isdecimal()):
+            self.controller_note.set('請輸入八位配對碼')
+            return
+        hub=self.hub
+        def join():
+            client.pair(code)
+            return receiver_status(client)
+        def paired(state):
+            if self.hub is not hub or client.closed:return
+            self.clients[client.address]=client
+            self.activate(client,state)
+            self.controller_note.set(tr('已連線')+'  '+client.name)
+            self.update_devices()
+        def failed(exc):
+            if client.paired:client.close()
+            if self.hub is hub:self.controller_note.set('請在接收端重新申請加入' if client.closed else str(exc))
+        self.controller_note.set(tr('等待接收方核准…')+f'  {digits[:4]}-{digits[4:]}')
+        self.work(join,paired,failed)
 
     def draw_cards(self,event=None):
         from dashboard import box,label,totals
@@ -430,33 +541,9 @@ class Network:
         from render_queue import DATA
         name=self.alias.get().strip()[:32] or socket.gethostname()
         self.alias.set(name)
+        if not name.isprintable():raise ValueError('Invalid device name')
         if self.server:self.server.public_name=name
         (DATA/'device-name.txt').write_text(name,encoding='utf8')
-
-    def connect(self):
-        if self.busy:return
-        try:
-            reverse=self.key.get().strip().startswith('RSR|')
-            address,key=pairing_details(self.address.get().strip(),self.key.get().strip())
-            self.address.set(address)
-            c=Client(address,key)
-            if address in self.clients or any(x.pin==c.pin for x in self.clients.values()):
-                raise ValueError('Already connected')
-            if reverse:
-                ip=self.controller_ip.get()
-                if not wifi.local(ip):raise ValueError('Choose a private IPv4 address')
-                c.wait_for_worker(ip,int(address.split(':')[1]))
-            def paired(state):
-                self.clients[c.address]=c
-                self.key.set('')
-                self.activate(c,state)
-            def failed(exc):
-                c.close()
-                if reverse and isinstance(exc,TimeoutError):
-                    self.message.set(tr('回連逾時，請確認主控 IP、連接埠及私人網路防火牆'))
-            self.work(lambda:receiver_status(c),paired,failed)
-            if reverse:self.message.set(tr('等待回連')+' '+ip+':'+address.split(':')[1])
-        except Exception as exc:self.message.set(str(exc))
 
     def activate(self,c,state=None):
         self.client=c
@@ -464,25 +551,22 @@ class Network:
         self.active=None
         self.clear_worker()
         self.images.clear()
-        self.targets.configure(values=list(self.clients))
-        self.targets.set(c.address if c else '')
+        self.targets.configure(values=[peer.label for peer in self.clients.values()])
+        self.targets.set(c.label if c else '')
         if state is not None:self.display(state)
         elif c:self.refresh()
         else:self.message.set('OFF')
 
     def switch(self,event):
         if self.busy:
-            self.targets.set(self.client.address if self.client else '')
+            self.targets.set(self.client.label if self.client else '')
             return
-        self.activate(self.clients[self.targets.get()])
+        index=self.targets.current()
+        if 0<=index<len(self.clients):self.activate(list(self.clients.values())[index])
 
     def disconnect(self):
         if self.busy or not self.client:return
-        address=self.client.address
-        self.client.close()
-        self.clients.pop(address,None)
-        self.monitor_states.pop(address,None)
-        self.activate(next(iter(self.clients.values()),None))
+        self.remove_client(self.client)
 
     def refresh(self):
         if not self.client or self.busy:return
@@ -517,6 +601,9 @@ class Network:
         self.relabel()
 
     def relabel(self):
+        self.tabs.tab(0,text=tr('主控方'))
+        self.tabs.tab(1,text=tr('接收方'))
+        if not self.requests:self.pending.set(tr('尚無加入申請'))
         entries=[]
         for i,(key,r) in enumerate(self.rows.items()):
             image=''
@@ -551,8 +638,7 @@ class Network:
         if path:save_json(Path(path),task_file_payload(rows))
 
     def peer_label(self,client):
-        state=self.monitor_states.get(client.address,{}).get('state',{})
-        return f"{state.get('machine','')}  ·  {client.address}"
+        return client.label
 
     def choose_dispatch(self,selected=None):
         from folder_import import FolderPicker
@@ -560,6 +646,7 @@ class Network:
         peers=[c for addr,c in self.clients.items()
                if addr in self.monitor_states and not self.monitor_states[addr].get('offline')]
         if not peers:
+            self.tabs.select(0)
             self.open_settings()
             return
         w=a.themed_dialog()
@@ -609,7 +696,7 @@ class Network:
             return
         task=tasks[0]
         if not a.ui_message('askyesno','派發前檢查',
-                '請先在 Blender 執行 File → External Data → Pack Resources，然後儲存 .blend。\n僅傳送 .blend，快取、影片等外部資源需另行提供給接收端。\nRenderStride 不會自動打包 Blender 資源。已準備好並繼續派發？',parent=self.win):
+                '只會傳送選取的 .blend。請先在 Blender 執行 File → External Data → Pack Resources 並儲存。快取、影片需另行提供。繼續？',parent=self.win):
             return
         def progress(value):self.progress=value
         if not copy_files:
@@ -642,7 +729,7 @@ class Network:
                     except Exception as exc:
                         raise ValueError(f"{index}/{len(tasks)}  ·  {row['name']}  ·  {exc}") from exc
             def done(_):
-                self.activate(client)
+                if self.clients.get(client.address) is client:self.activate(client)
                 a.ui_message('showinfo','傳送專案',tr('已派發任務')+f'  {len(tasks)}\n'+self.peer_label(client),parent=self.win)
             self.work(run,done,failed)
         def failed(exc):
@@ -671,12 +758,12 @@ class Network:
                         peer.send(part,root,True,secrets.token_hex(16),lambda p:setattr(self,'progress',p),manifest)
                         result='OK'
                     except Exception as exc:result='Check queue: '+str(exc)
-                    report.append(f"{peer.address}   {part['start']}–{part['end']}   {result}")
+                    report.append(f"{peer.label}   {part['start']}–{part['end']}   {result}")
                 return '\n'.join(report)
             self.work(dispatch,lambda report:a.ui_message('showinfo','分配影格',report,parent=self.win))
         def review(manifests):
             if split:
-                names=[tr('本機分段')]+[peer.address for peer in peers]
+                names=[tr('本機分段')]+[peer.label for peer in peers]
                 plan='\n'.join(f'{name}   {i}–{j}' for name,(i,j) in zip(names,ranges))
             else:plan=self.peer_label(client)
             w=a.themed_dialog()
@@ -819,7 +906,7 @@ class Network:
             f.pack(fill='x',pady=4,padx=8)
             return f
         def button(f,label,fn):
-            b=ttk.Button(f,text=label,command=fn,width=0,style='Primary.TButton' if label in ('連線','傳送專案','連線設定') else 'Tool.TButton')
+            b=ttk.Button(f,text=label,command=fn,width=0,style='Primary.TButton' if label in ('配對','申請加入','啟用主控','傳送專案','連線設定') else 'Tool.TButton')
             b.pack(side='left',padx=3)
             return b
         def field(f,label,value,width):
@@ -835,69 +922,96 @@ class Network:
         button(head,'分配影格',lambda:self.send(True,split=True))
         ttk.Button(head,text='連線設定',command=self.open_settings,style='Primary.TButton').pack(side='right')
         ttk.Button(head,text='立即更新',command=lambda:self.refresh() if self.client and not self.busy else None,style='Flat.TButton').pack(side='right',padx=6)
-        def section(title,hint):
-            group=ttk.LabelFrame(panel,text=title,padding=8)
-            group.pack(fill='x',padx=12,pady=8)
-            ttk.Label(group,text=hint).pack(anchor='w',padx=8,pady=4)
-            return group
-        receiver=section('B / C   接收方｜負責渲染','先開始接收，再複製配對資訊給主控方。收到要求後請核准。')
-        f=line(receiver)
         from render_queue import DATA
-        path=DATA/'device-name.txt'
-        self.alias=field(f,'電腦名稱',path.read_text(encoding='utf8') if path.is_file() else socket.gethostname(),26)
-        button(f,'儲存',self.save_alias)
-        ttk.Label(f,text='配對密鑰限一台裝置，10 分鐘內有效').pack(side='left',padx=5)
-        f=line(receiver)
-        ips=wifi.adapters() or ['127.0.0.1']
-        ttk.Label(f,text='接收 IP').pack(side='left')
-        self.bind=ttk.Combobox(f,values=ips,width=16)
-        self.bind.current(0)
-        self.bind.pack(side='left')
-        self.port=field(f,'Port','47921',6)
-        self.port_entry=f.winfo_children()[-1]
-        self.allow_box=ttk.Checkbutton(f,text='允許遠端控制',variable=self.allow)
-        self.allow_box.pack(side='left',padx=6)
-        self.listen_button=button(f,'開始接收',self.listen)
-        def copy_key():
-            if not self.invite.get():return
+        self.controller_note=DisplayVar(w)
+        self.controller_note.set('啟用主控後，請接收方申請加入。')
+        self.receiver_note=DisplayVar(w)
+        tabs=ttk.Notebook(panel)
+        tabs.pack(fill='both',expand=True,padx=16,pady=16)
+        host=ttk.Frame(tabs,padding=12)
+        receiver=ttk.Frame(tabs,padding=12)
+        tabs.add(host,text=tr('主控方'))
+        tabs.add(receiver,text=tr('接收方'))
+        def title(parent,text):
+            ttk.Label(parent,text=text,font=(self.app.faces[1],-16)).pack(anchor='w',padx=8,pady=(12,4))
+        def copy(value):
+            if not value:return
             w.clipboard_clear()
-            token=self.invite.get()
-            w.clipboard_append(token)
-            def clear_secret():
+            w.clipboard_append(value)
+            def clear():
                 try:
-                    if w.clipboard_get()==token:w.clipboard_clear()
+                    if w.clipboard_get()==value:w.clipboard_clear()
                 except tk.TclError:pass
-            w.after(60000,clear_secret)
-        button(f,'複製配對資訊',copy_key)
+            w.after(60000,clear)
+        title(host,'1  啟用主控，分享 IP')
+        f=line(host)
+        ips=wifi.adapters() or ['']
+        self.controller_ip=ttk.Combobox(f,values=ips,state='readonly',width=18)
+        self.controller_ip.current(0)
+        self.controller_ip.pack(side='left')
+        button(f,'複製 IP',lambda:copy(self.controller_ip.get()))
+        self.host_button=button(f,'啟用主控',self.toggle_controller)
+        title(host,'2  選擇申請，輸入接收方的配對碼')
+        f=line(host)
+        self.pending=ttk.Combobox(f,state='readonly',width=46)
+        self.pending.pack(side='left',fill='x',expand=True)
+        self.pending.set(tr('尚無加入申請'))
+        f=line(host)
+        self.key=field(f,'配對碼','',14)
+        self.pending.bind('<<ComboboxSelected>>',lambda e:self.key.set(''))
+        self.pair_controls=[f.winfo_children()[-1],button(f,'配對',self.pair),button(f,'拒絕',lambda:self.pair(True))]
+        ttk.Label(host,textvariable=self.controller_note,wraplength=540).pack(anchor='w',padx=10,pady=4)
+        title(host,'已連線電腦')
+        self.devices=tk.Listbox(host,width=62,height=4,exportselection=False,relief='flat',
+                                bg=self.app.dashboard.base,fg=self.app.dashboard.text)
+        self.devices.pack(fill='both',expand=True,padx=8,pady=4)
+        self.device_ids=[]
+        f=line(host)
+        button(f,'中斷所選連線',self.disconnect_selected)
+        def advanced():
+            dialog=self.app.themed_dialog()
+            dialog.title('進階設定')
+            dialog.transient(panel)
+            f=line(dialog)
+            self.shared_entry=ttk.Entry(f,textvariable=self.shared,width=46,state='disabled' if self.server else 'normal')
+            self.shared_entry.pack(side='left')
+            if not self.server:
+                button(f,'選擇…',lambda:self.shared.set(filedialog.askdirectory(parent=dialog) or self.shared.get()))
+            ttk.Label(dialog,text='共用目錄只供共用路徑指派使用。一般傳檔請留空。',wraplength=480).pack(pady=8,padx=12)
+            button(line(dialog),'確定',dialog.destroy)
+            self.app.show_centered(dialog,panel)
+            dialog.grab_set()
+        title(receiver,'1  填入主控 IP，申請加入')
+        path=DATA/'device-name.txt'
         f=line(receiver)
-        self.callback_ip=field(f,'回連主控 IP（直接連線請留空）','',16)
-        self.callback_entry=f.winfo_children()[-1]
+        self.alias=field(f,'電腦名稱',path.read_text(encoding='utf8') if path.is_file() else socket.gethostname(),26)
+        self.storage_controls=[f.winfo_children()[-1]]
+        saved_ip=DATA/'callback-ip.txt'
+        previous=saved_ip.read_text(encoding='utf8').strip() if saved_ip.is_file() else ''
+        f=line(receiver)
+        self.callback_ip=field(f,'主控 IP',previous,18)
+        self.storage_controls.append(f.winfo_children()[-1])
         f=line(receiver)
         saved=DATA/'receive-folder.txt'
-        self.storage=field(f,'接收儲存位置',saved.read_text(encoding='utf8') if saved.is_file() else str(DATA/'network'),48)
-        self.storage_controls=[f.winfo_children()[-1]]
+        self.storage=field(f,'接收儲存位置',saved.read_text(encoding='utf8') if saved.is_file() else str(DATA/'network'),34)
+        self.storage_controls.append(f.winfo_children()[-1])
         self.storage_controls.append(button(f,'選擇…',lambda:self.storage.set(filedialog.askdirectory(parent=panel) or self.storage.get())))
         self.storage_controls.append(button(f,'預設',lambda:self.storage.set(str(DATA/'network'))))
         f=line(receiver)
-        self.shared=field(f,'共用目錄（僅共用路徑指派）','',38)
-        self.storage_controls.append(f.winfo_children()[-1])
-        self.storage_controls.append(button(f,'選擇…',lambda:self.shared.set(filedialog.askdirectory(parent=panel) or self.shared.get())))
-        controller=section('A   主控方｜分派任務','貼上接收方的配對資訊，按下連線。每台接收方各配對一次。')
-        f=line(controller)
-        self.key=tk.StringVar(w)
-        ttk.Label(f,text='配對資訊').pack(side='left')
-        ttk.Entry(f,textvariable=self.key,show='*',width=46).pack(side='left')
-        button(f,'連線',self.connect)
-        button(f,'中斷連線',self.disconnect)
-        f=line(controller)
-        self.address=field(f,'手動 IP:Port（僅舊版密鑰需要）','',24)
-        f=line(controller)
-        ttk.Label(f,text='主控 IP').pack(side='left')
-        self.controller_ip=ttk.Combobox(f,values=ips,state='readonly',width=16)
-        self.controller_ip.current(0)
-        self.controller_ip.pack(side='left')
-        ttk.Label(f,text='回連時選擇主控 IP，再按連線。').pack(side='left',padx=6)
-        ttk.Label(panel,textvariable=self.message,wraplength=720).pack(padx=12,pady=12)
+        self.allow_box=ttk.Checkbutton(f,text='允許主控方管理遠端任務及下載結果',variable=self.allow)
+        self.allow_box.pack(side='left',padx=4)
+        self.storage_controls.append(self.allow_box)
+        self.shared=tk.StringVar(w)
+        button(f,'進階設定',advanced)
+        self.listen_button=button(line(receiver),'申請加入',self.listen)
+        title(receiver,'2  分享配對碼，核准主控方')
+        f=line(receiver)
+        ttk.Label(f,textvariable=self.invite,font=(self.app.faces[1],-24),width=13).pack(side='left')
+        button(f,'複製配對碼',lambda:copy(self.invite.get()))
+        ttk.Label(receiver,textvariable=self.receiver_note,wraplength=520).pack(anchor='w',padx=10,pady=8)
+        if previous:tabs.select(receiver)
+        self.tabs=tabs
+        self.update_devices()
         from smooth_table import SmoothTaskTable
         self.cards=tk.Canvas(w,height=78,highlightthickness=0,cursor='hand2')
         self.cards.pack(fill='x',padx=10,pady=4)
@@ -916,7 +1030,12 @@ class Network:
         self.machine.palette=self.app.dashboard.colors,self.app.dashboard.tints
         f=line(w)
         button(f,'傳送專案',self.choose_dispatch)
-        button(f,'共用路徑指派',lambda:self.send(False))
+        def advanced_send():
+            menu=tk.Menu(w,tearoff=False)
+            menu.add_command(label=tr('共用路徑指派'),command=lambda:self.send(False))
+            try:menu.tk_popup(advanced_button.winfo_rootx(),advanced_button.winfo_rooty()+advanced_button.winfo_height())
+            finally:menu.destroy()
+        advanced_button=button(f,'進階設定',advanced_send)
         self.schedule=field(f,'開始時間','',18)
         for label,op in [('開始佇列','start'),('暫停目前任務','pause'),('完成本項後暫停','after')]:
             button(f,label,lambda o=op:self.action(o))

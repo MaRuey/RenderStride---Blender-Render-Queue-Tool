@@ -1,6 +1,11 @@
-﻿RenderStride Network  1.8.0  ·  Experimental networking / 網路協作為實驗性功能
+RenderStride Network 1.9.0 · Windows x64
 
-Windows x64。備份舊佇列並退出，完整解壓到新資料夾。
-安裝 Blender 及 Python 3.12，含 Tcl/Tk 與 py launcher。
-在兩台電腦先執行 py -3 -m pip install cryptography Pillow，再閱讀 WIFI.zh-TW.md。
-以 RenderStride.exe 啟動。此測試包未簽章。不要停用 Windows 安全防護。純腳本版可用 py -3 render_queue.py。詳見 README.md、LICENSE、NOTICE.md。
+請先安裝 Blender。升級前請備份佇列及輸出，關閉舊版。
+免安裝版請完整解壓並執行 RenderStride.exe。
+原始碼版請依 README.md 安裝 Python、Pillow 和 cryptography。
+首次使用先試算 1–3 幀。多機請全部升級至 1.9.0，依 WIFI.zh-TW.md 操作。
+
+Install Blender. Back up your queue and outputs and close the old version.
+Portable build: extract the entire ZIP and run RenderStride.exe.
+Source build: follow README.md to install Python, Pillow and cryptography.
+Test frames 1–3 locally. Use 1.9.0 on every computer and follow WIFI.en.md.
