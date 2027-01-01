@@ -1,5 +1,5 @@
 """Authorized, bounded frame proxies. Original render files never leave the worker."""
-import base64
+from peer import check_proxy
 from collections import OrderedDict
 from pathlib import Path
 from queue import Queue, Empty
@@ -32,6 +32,7 @@ class RemoteSequence:
         self.task['completed'] = {str(f): f'remote:{f}' for f in frames}
 
     def fetch(self, frame):
+        if type(frame) is not int or abs(frame)>1048574:raise ValueError('Invalid frame')
         with self.lock:
             if self.stop.is_set(): raise OSError('Preview closed')
             path = self.cache.get(frame)
@@ -39,9 +40,7 @@ class RemoteSequence:
                 self.cache.move_to_end(frame)
                 return str(path)
             encoded = self.client.call('control', action='frame_preview', id=self.job, frame=frame)
-            data = base64.b64decode(encoded, validate=True)
-            if len(data) > 640*640*3+256 or not data.startswith(b'P6\n'):
-                raise ValueError('Invalid frame proxy')
+            data = check_proxy(encoded,640,640)
             if self.stop.is_set(): raise OSError('Preview closed')
             while self.cache and (self.size + len(data) > 64*1024*1024 or len(self.cache) >= 512):
                 _, old = self.cache.popitem(last=False)

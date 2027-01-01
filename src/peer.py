@@ -6,6 +6,16 @@ from datetime import datetime, timezone, timedelta
 from tempfile import TemporaryDirectory
 
 CHUNK = 2**20
+RENDER_TYPES=set('.png .jpg .jpeg .jpe .jp2 .j2c .bmp .tga .rgb .rgba .sgi .cin .dpx .exr .hdr .tif .tiff .webp .avif .jxl .iff .psd'.split())
+
+def check_proxy(encoded,width,height):
+    raw=base64.b64decode(encoded,validate=True)
+    header=re.match(rb'P6\n([1-9]\d{0,2}) ([1-9]\d{0,2})\n255\n',raw)
+    if not header:raise ValueError('Invalid preview')
+    w,h=map(int,header.groups())
+    if w>width or h>height or len(raw)!=header.end()+3*w*h:raise ValueError('Invalid preview dimensions')
+    return raw
+
 def digest(path):
     h = hashlib.sha256()
     with path.open('rb') as stream:
@@ -17,7 +27,8 @@ def safe(root, name):
     if not isinstance(name,str) or not name or '\\' in name or ':' in name:
         raise ValueError('Invalid path')
     for part in name.split('/'):
-        if not part or part.endswith((' ','.')) or PureWindowsPath(part).is_reserved() or any(ord(c)<32 for c in part):
+        reserved=os.path.isreserved(part) if hasattr(os.path,'isreserved') else PureWindowsPath(part).is_reserved()
+        if not part or part.endswith((' ','.')) or reserved or any(ord(c)<32 for c in part):
             raise ValueError('Unsafe filename')
     path = root / name
     if not path.resolve().is_relative_to(root.resolve()):
@@ -29,6 +40,15 @@ def excluded(path):
             or path.suffix.lower() in {'.pem','.pfx','.p12','.key','.kdbx','.exe','.bat','.ps1','.cmd','.dll','.lnk','.blend1'}
             or path.name.lower() in {'credentials','id_rsa','id_ed25519','desktop.ini','thumbs.db'})
 
+def blend_manifest(path):
+    path=Path(path)
+    if (path.suffix.lower()!='.blend' or excluded(path) or not path.is_file()
+            or path.is_symlink() or getattr(path.lstat(),'st_file_attributes',0)&1024):
+        raise ValueError('Select a regular .blend file')
+    safe(path.parent,path.name)
+    before=path.stat()
+    return {path.name:[digest(path),before.st_size,before.st_mtime_ns]}
+
 def scan(root, project=False):
     root = root.resolve()
     manifest = {}
@@ -36,7 +56,7 @@ def scan(root, project=False):
     for folder,dirs,files in os.walk(root,onerror=fail):
         if project:
             dirs[:] = [n for n in dirs if not excluded(Path(folder)/n)]
-            files = [n for n in files if not excluded(Path(folder)/n)]
+            files = [n for n in files if Path(n).suffix.lower()=='.blend' and not excluded(Path(folder)/n)]
         for name in dirs+files:
             path=Path(folder)/name
             if path.is_symlink() or getattr(path.lstat(),'st_file_attributes',0)&1024:
@@ -239,6 +259,8 @@ class Worker(http.server.ThreadingHTTPServer):
                 if not self.shared:raise ValueError('Shared project folder not configured')
                 project=self.shared
             else:
+                if set(req['files'])!={req['blend']} or Path(req['blend']).suffix.lower()!='.blend':
+                    raise ValueError('One .blend file per job')
                 project=base/'source'
                 if not project.exists():
                     with TemporaryDirectory(dir=base) as tmp:
@@ -287,16 +309,20 @@ class Client:
 
     def wait_for_worker(self,ip,port):
         self.listener=socket.create_server((ip,port),backlog=6)
+        self.closed=False
         self.listener.settimeout(20)
 
     def close(self):
+        self.closed=True
         if self.listener:self.listener.close()
 
     def __init__(self,address,invite):
+        self.closed=False
         self.device=secrets.token_hex(24)
         self.address=address
         self.pin,self.token=invite.split('.')
     def call(self,op,body=b'',**kw):
+        if self.closed:raise ConnectionError('Disconnected')
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.check_hostname=False
         ctx.verify_mode=ssl.CERT_NONE
@@ -316,16 +342,39 @@ class Client:
             conn.request('POST','/',json.dumps(dict(op=op,**kw)).encode()+b'\n'+body,{'Authorization':self.token,'X-Device':self.device})
             response=conn.getresponse()
             if response.status!=200:raise PermissionError('Worker rejected connection')
-            result=json.loads(response.read(16*CHUNK))
+            if response.length is None or not 0<response.length<=16*CHUNK:
+                raise ValueError('Invalid response size')
+            result=json.loads(response.read())
             if 'error' in result:raise ValueError(result['error'])
-            return result['value']
+            value=result['value']
+            if op=='status' and isinstance(value,dict):
+                name=value.get('machine')
+                rows=value.get('rows')
+                if (not isinstance(name,str) or not name.strip() or len(name)>128 or not name.isprintable()
+                        or not isinstance(rows,list) or len(rows)>50000
+                        or type(value.get('control')) is not bool or type(value.get('armed')) is not bool
+                        or not isinstance(value.get('summary'),str) or 'active' not in value):
+                    raise ValueError('Invalid receiver status')
+                for row in rows:
+                    if (not isinstance(row,dict) or not isinstance(row.get('id'),str)
+                            or not isinstance(row.get('name'),str) or not isinstance(row.get('status'),str)
+                            or type(row.get('start')) is not int or type(row.get('end')) is not int
+                            or not isinstance(row.get('output'),str)
+                            or type(row.get('count')) is not int):
+                        raise ValueError('Invalid receiver task')
+                    row.pop('completed',None)
+                    row.pop('thumbnail',None)
+            if op=='control' and kw.get('action')=='sequence':
+                if not isinstance(value,list) or len(value)>4096 or any(type(f) is not int or abs(f)>1048574 for f in value):
+                    raise ValueError('Invalid remote frames')
+            return value
         finally:conn.close()
     def send(self,task,root,copy,job,progress,confirmed=None):
         root=Path(root).resolve()
         relative=Path(task['blend']).resolve().relative_to(root).as_posix()
         files=None
         if copy:
-            manifest=scan(root,True)
+            manifest=blend_manifest(task['blend'])
             if relative not in manifest:raise ValueError('Selected .blend is excluded')
             if confirmed is not None and manifest!=confirmed:raise ValueError('Project changed. Review again.')
             files={}
@@ -333,15 +382,18 @@ class Client:
                 path=safe(root,name)
                 files[name]=key
                 offset=self.call('offset',hash=key,size=size)
+                if type(offset) is not int or not 0<=offset<=size:raise ValueError('Invalid upload offset')
                 progress(f'{i}/{len(manifest)}  {name}')
                 with path.open('rb') as src:
                     src.seek(offset)
                     while offset<size:
-                        block=src.read(CHUNK)
+                        block=src.read(min(CHUNK,size-offset))
                         if not block:raise ValueError('Source changed')
-                        offset=self.call('write',block,hash=key,size=size,offset=offset)
+                        ack=self.call('write',block,hash=key,size=size,offset=offset)
+                        if type(ack) is not int or ack!=offset+len(block):raise ValueError('Invalid upload response')
+                        offset=ack
                         progress(f'{i}/{len(manifest)}  {offset*100//size}%  {name}')
-            if scan(root,True)!=manifest:raise ValueError('Source changed. Please retry.')
+            if blend_manifest(task['blend'])!=manifest:raise ValueError('Source changed. Please retry.')
         return self.call('queue',id=job,files=files,blend=relative,
                          **{k:task.get(k,False) for k in ('name','start','end','use_octane')})
 
@@ -349,8 +401,10 @@ class Client:
         if not re.fullmatch('[0-9a-f]{32}',job):raise ValueError('Invalid job')
         files=self.call('results',id=job)
         if not files:raise ValueError('No files')
-        if len(files)>50000 or any(type(v[1]) is not int or v[1]<0 for v in files.values()):
+        if not isinstance(files,dict) or len(files)>50000 or any(not isinstance(v,list) or len(v)!=3 or type(v[1]) is not int or v[1]<0 for v in files.values()):
             raise ValueError('Invalid output manifest')
+        for name in files:
+            if Path(name).suffix.lower() not in RENDER_TYPES:raise ValueError('Only rendered images can be downloaded')
         if sum(v[1] for v in files.values())>min(20*1024**3,shutil.disk_usage(folder).free-1024**3):
             raise ValueError('Download exceeds free space or 20 GiB limit')
         target=folder/('Render-'+job)

@@ -11,13 +11,13 @@
 
 [**Quick guide · English**](WIFI.en.md) · [**操作教學 · 繁體中文**](WIFI.zh-TW.md)
 
-**1.7.0** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
+**1.8.0** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
 
 ## Download / 下載
 
 [**Download RenderStride for Windows x64 · 下載 Windows 免安裝版**](https://github.com/MaRuey/RenderStride---Blender-Render-Queue-Tool/releases)
 
-1. Under **Assets**, download `RenderStride-1.7.0-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
+1. Under **Assets**, download `RenderStride-1.8.0-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
 2. Extract the entire ZIP and open `RenderStride.exe`. 完整解壓，保留 `runtime/` 和 `image/`，雙擊 `RenderStride.exe`。
 3. Select `blender.exe` in Settings. Python is included. 請另行安裝 Blender，並在設定中選擇 `blender.exe`，免安裝版已內建 Python。
 
@@ -51,9 +51,9 @@ Switch between **Board** and **Task list** to see status, frame ranges, complete
 
 ### Render across your LAN (Experimental) / 區網多機渲染（實驗性）
 
-Send a project folder to a paired computer, use a shared project path, or divide an animation’s frame range across the local computer and paired receivers. Each computer renders complete frames.
+Send selected .blend files to a paired computer, use a shared project path, or divide an animation’s frame range across the local computer and paired receivers. Each computer renders complete frames.
 
-將專案資料夾傳給已配對電腦、使用共用專案路徑，或把動畫幀範圍分配給本機與多台接收端；每台電腦各自渲染完整影格。
+將選取的 .blend 傳給已配對電腦、使用共用專案路徑，或把動畫幀範圍分配給本機與多台接收端；每台電腦各自渲染完整影格。
 
 For example, splitting frames 1–100 across three computers gives the following assignments.
 
@@ -84,9 +84,9 @@ English is the default on first launch. Existing language preferences are preser
 
 ## Render over a private LAN (Experimental)
 
-On B, choose **Receiver → Start worker → Copy pairing info**. Paste it on A under **Controller**, click **Connect to receiver**, then approve on B. Follow the [English quick guide](WIFI.en.md) or [繁體中文操作教學](WIFI.zh-TW.md) for the exact fields, a three-computer example and troubleshooting.
+On B, choose **Receiver → Start worker → Copy pairing info**. Paste it on A under **Controller**, click **Connect**, then approve on B. Follow the [English quick guide](WIFI.en.md) or [繁體中文操作教學](WIFI.zh-TW.md) for the exact fields, a three-computer example and troubleshooting.
 
-Each receiver accepts one controller at a time. A session allows up to 20 GiB of incoming data including cached files and project copies. Each output download is limited to 20 GiB and requires remote control permission. The local cache and activity log are under `%LOCALAPPDATA%\BlenderRenderQueuePersonal\network`.
+Each receiver accepts one controller at a time. A session allows up to 20 GiB of incoming data including cached files and project copies. Each output download is limited to 20 GiB and requires remote control permission. By default the local cache and activity log are under `%LOCALAPPDATA%\BlenderRenderQueuePersonal\network`.
 
 ## Security and limitations
 
@@ -104,6 +104,12 @@ RenderStride 是 Windows 版 Blender 渲染排程工具。可以在本機排多�
 3. 確認 Blender 路徑，加入專案，選擇新的輸出資料夾，先試算 1–3 幀。
 4. 多機操作請看[區域網路設定與分幀指南](WIFI.zh-TW.md)。目前採平均分幀，各台需分別啟動佇列，輸出也需自行整合。
 
+
+## 1.8.0 updates / 更新
+
+Right-click local jobs on the board or list to pick a paired receiver. **Send project** also accepts a single .blend or a folder with file selection. Only .blend files are uploaded. Set **Receive folder** on the worker. **Connect** detects reverse pairing automatically.
+
+總覽和詳細清單可右鍵派發所選任務。傳送專案可選單檔或資料夾，僅傳選取的 .blend。接收端可設定儲存位置，主控端按「連線」會自動辨識回連配對資訊。
 
 ## 1.7.0 updates / 更新
 

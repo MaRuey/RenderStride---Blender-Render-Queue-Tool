@@ -207,6 +207,22 @@ class UITests(unittest.TestCase):
             self.assertEqual([(r['start'],r['end']) for r in parts],[(1,4),(5,7),(8,10)])
             self.assertEqual(split_frames(-2,0,3),[(-2,-2),(-1,-1),(0,0)])
             with self.assertRaises(ValueError):split_frames(1,2,3)
+            # Dispatch the original to the second receiver without switching first.
+            import task_popup
+            a.tree.selection_set(row['id'])
+            popup=task_popup.local(a,mock.Mock(x_root=120,y_root=100))
+            popup.run(next(i for i,item in enumerate(popup.items) if item and item[0]=='派發至遠端電腦…'))
+            picker=a.grab_current()
+            combo=next(w for w in picker.winfo_children() if w.winfo_class()=='TCombobox')
+            combo.current(1)
+            with mock.patch.object(a,'ui_message',return_value=True):
+                next(w for w in picker.winfo_children() if w.winfo_class()=='TButton').invoke()
+                wait()
+                review=a.grab_current()
+                next(w for w in review.winfo_children() if getattr(w,'_raw_text',None)=='確認傳送').invoke()
+                wait()
+            self.assertEqual([len(q) for q in queues],[1,2])
+            self.assertEqual((queues[1][-1]['start'],queues[1][-1]['end']),(1,10))
         n.disconnect()
         wait()
         self.assertEqual(len(n.clients),1)

@@ -128,6 +128,11 @@ def local(app,e):
            ('渲染設定檢查',lambda:app.inspect_render_settings(t),'','ⓘ'),('開啟任務日誌',app.open_log,'',''),
            None,('續算／補幀',app.reset if mutable else None,'','▶'),('從頭重排',app.confirm_restart if mutable else None,'','↻'),
            None,('移除',app.confirm_remove if mutable else None,'Delete','×')]
+    if getattr(app,'edition',None)=='Net' and not any(job.get('peer_job') for job in jobs):
+        def dispatch():
+            app.show_network()
+            app.network.choose_dispatch(jobs)
+        items.insert(5,('派發至遠端電腦…',dispatch,'','↗'))
     return TaskPopup(app,app,e,items)
 
 

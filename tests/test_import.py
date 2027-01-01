@@ -58,6 +58,24 @@ class Picker(unittest.TestCase):
             self.wait(lambda:not p.win.winfo_exists())
         self.assertEqual([(t['start'],t['end'],t['inherit_start'],t['inherit_end']) for t in self.g.tasks[-2:]],[(0,25,False,True),(10,80,True,False)])
 
+    def test_remote_picker(self):
+        folder=self.path/self._testMethodName
+        folder.mkdir()
+        for name in ('a.blend','b.BLEND','c.png','scene.blend1','.hidden.blend'):
+            (folder/name).touch()
+        before=list(self.g.tasks)
+        self.g.blender.set(__file__)
+        picker=FolderPicker(self.g,[folder],remote=True)
+        self.g.show_centered(picker.win)
+        self.wait(lambda:not picker.busy)
+        self.assertEqual(len(picker.files),2)
+        picker.toggle('0')
+        with patch.object(self.g,'read_folder_range',return_value=(3,25)):
+            picker.confirm()
+            self.wait(lambda:not picker.win.winfo_exists())
+        self.assertEqual([t['name'] for t in picker.remote_jobs],['b'])
+        self.assertEqual(self.g.tasks,before)
+
     def test_bad_input(self):
         p=self.picker()
         first=p.files[0][0]

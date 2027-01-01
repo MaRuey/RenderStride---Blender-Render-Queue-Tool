@@ -143,3 +143,20 @@ class RenderUI160(unittest.TestCase):
                 self.assertIn('Pack Resources',prompt.call_args.args[2])
                 self.assertIn('does not pack Blender resources automatically',tr(prompt.call_args.args[2]))
         finally:n.client=None
+
+    def test_receive_folder_is_local_and_persisted(self):
+        import tempfile
+        import render_queue
+        a=self.app
+        a.show_network()
+        n=a.network
+        with tempfile.TemporaryDirectory() as folder, patch.object(a,'ui_message',return_value=True),patch('network_ui.Worker') as worker:
+            n.storage.set(folder)
+            n.bind.set('127.0.0.1')
+            n.listen()
+            self.assertEqual(worker.call_args.args[1],Path(folder).resolve())
+            self.assertEqual(worker.call_args.args[2],'')
+            self.assertEqual(Path((render_queue.DATA/'receive-folder.txt').read_text(encoding='utf8')),Path(folder).resolve())
+            self.assertTrue(all(str(w['state'])=='disabled' for w in n.storage_controls))
+            n.listen()
+            self.assertTrue(all(str(w['state'])=='normal' for w in n.storage_controls))

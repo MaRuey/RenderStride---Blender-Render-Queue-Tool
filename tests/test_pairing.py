@@ -38,7 +38,7 @@ class Pairing(unittest.TestCase):
         (base/'.git').mkdir(parents=True)
         for f in ['.git/config','.env','asset.key','private.PFX','run.cmd','a.blend','b.png']:
             (base/f).write_text('test')
-        self.assertEqual(set(scan(base,True)),{'a.blend','b.png'})
+        self.assertEqual(set(scan(base,True)),{'a.blend'})
         self.assertTrue(local('192.168.1.2'))
         self.assertFalse(local('0.0.0.0'))
         self.assertFalse(local('8.8.8.8'))

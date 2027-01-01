@@ -8,11 +8,14 @@ from ui_text import ttk, tr
 from smooth_table import SmoothTaskTable
 
 
-def discover(roots, recursive=False):
+def discover(roots, recursive=False, remote=False):
+    if remote:
+        from peer import excluded
     files, errors = {}, []
     def visit(p):
         try:
             if p.suffix.lower() == '.blend' and p.is_file():
+                if remote and (excluded(p) or p.is_symlink() or getattr(p.lstat(),'st_file_attributes',0)&1024):return
                 files.setdefault(p.resolve(), p.stat().st_size)
         except OSError as exc:
             errors.append(str(exc))
@@ -25,6 +28,7 @@ def discover(roots, recursive=False):
                 dirs.clear()
             else:
                 dirs[:] = [d for d in dirs if not getattr(Path(folder)/d, 'is_junction', lambda: False)()]
+                if remote:dirs[:]=[d for d in dirs if not excluded(Path(folder)/d)]
             for name in names:
                 visit(Path(folder)/name)
     return sorted(files.items(), key=lambda it: str(it[0]).casefold()), errors
@@ -35,7 +39,9 @@ def output_path(p):
 
 
 class FolderPicker:
-    def __init__(self, app, paths, skipped=False):
+    def __init__(self, app, paths, skipped=False, remote=False):
+        self.remote=remote
+        self.remote_jobs=[]
         self.app, self.paths, self.skipped = app, paths, skipped
         self.overrides,self.editor={},None
         self.dest = '已略過' if skipped else '等待中'
@@ -44,7 +50,8 @@ class FolderPicker:
         self.busy, self.cancel_event = False, None
         win = self.win = app.themed_dialog()
         win.transient(app)
-        win.title('匯入資料夾')
+        title='傳送專案' if remote else '匯入資料夾'
+        win.title(title)
         win.geometry('980x570')
         win.minsize(780,480)
         win.protocol('WM_DELETE_WINDOW',self.close)
@@ -53,7 +60,7 @@ class FolderPicker:
         root.pack(fill='both',expand=True)
         head=ttk.Frame(root)
         head.pack(fill='x')
-        ttk.Label(head,text='匯入資料夾',font=(app.faces[1],-21)).pack(side='left')
+        ttk.Label(head,text=title,font=(app.faces[1],-21)).pack(side='left')
         self.recursive=tk.BooleanVar(win)
         self.deep=ttk.Checkbutton(head,text='包含子資料夾',variable=self.recursive,command=self.scan)
         self.deep.pack(side='right')
@@ -73,7 +80,7 @@ class FolderPicker:
         self.count.pack(side='right')
         foot=ttk.Frame(root)
         foot.pack(side='bottom',fill='x',pady=(10,0))
-        self.submit=ttk.Button(foot,text='加入等待區' if not skipped else '加入已略過',style='Primary.TButton',command=self.confirm)
+        self.submit=ttk.Button(foot,text='確認傳送清單' if remote else '加入等待區' if not skipped else '加入已略過',style='Primary.TButton',command=self.confirm)
         self.submit.pack(side='right')
         ttk.Button(foot,text='取消',command=self.close).pack(side='right',padx=8)
         self.octane=tk.BooleanVar(win)
@@ -211,7 +218,7 @@ class FolderPicker:
         self.table.empty='正在掃描…'
         self.message.configure(text='正在掃描…')
         def worker():
-            try:result=discover(self.paths,deep)
+            try:result=discover(self.paths,deep,self.remote)
             except Exception as exc:result=([],[str(exc)])
             self.events.put((token,result))
         Thread(target=worker,daemon=True).start()
@@ -236,7 +243,7 @@ class FolderPicker:
                 key=str(i)
                 t.insert('','end',iid=key,values=('',p.name,'','',str(p.parent),f'{size/1048576:.2f} MB',''))
                 self.row(key)
-            self.message.configure(text=errors[0] if errors else '每個專案會在原位置旁使用獨立的「檔名_render」輸出資料夾。')
+            self.message.configure(text=errors[0] if errors else '只傳送勾選的 .blend，每檔一個遠端任務。' if self.remote else '每個專案會在原位置旁使用獨立的「檔名_render」輸出資料夾。')
             self.lock(False)
             self.filter()
         else:
@@ -337,7 +344,7 @@ class FolderPicker:
             a.range_inspecting=True
         def worker():
             try:
-                if output_path(p).exists() and not output_path(p).is_dir():
+                if not self.remote and output_path(p).exists() and not output_path(p).is_dir():
                     raise ValueError(tr('輸出路徑不是資料夾'))
                 result=a.read_folder_range(self.exe,str(p),cancel=cancel,slot=a.process_gate,on_started=lambda proc:setattr(a,'range_proc',proc))
             except Exception as exc:result=exc
@@ -358,6 +365,10 @@ class FolderPicker:
             self.message.configure(text=tr('尚未匯入。請取消勾選失敗項目或重試。')+'  '+p.name+'  '+self.failed[p][:110],localize=False)
             return
         a=self.app
+        if self.remote:
+            self.remote_jobs=self.drafts
+            self.close()
+            return
         try:
             jobs=a.make_folder_jobs(self.drafts)
             for job in jobs:job.update(skipped=self.skipped,note='')

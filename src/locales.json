@@ -1,4 +1,19 @@
 {
+  "派發至遠端電腦…": "Dispatch to computer…",
+  "接收電腦": "Receiver",
+  "派發所選任務": "Send selected tasks",
+  "選擇單一 .blend": "Choose one .blend",
+  "選擇資料夾…": "Choose folder…",
+  "只傳送勾選的 .blend，每檔一個遠端任務。": "Only checked .blend files will be sent, one remote job per file.",
+  "僅傳送 .blend，不包含外部素材及渲染結果。": "Only .blend files will be sent. External assets and rendered frames are excluded.",
+  "回連時選擇主控 IP，再按連線。": "For reverse pairing, select the controller IP and click Connect.",
+  "網路忙碌中，請稍後再試。": "Network busy. Try again shortly.",
+  "接收端已離線，請重新連線。": "Worker offline. Reconnect and try again.",
+  "已派發任務": "Tasks sent",
+  "接收儲存位置": "Receive folder",
+  "共用目錄（僅共用路徑指派）": "Shared root (Assign path only)",
+  "請選擇獨立的接收資料夾": "Choose a dedicated receive folder",
+  "接收位置與共用目錄不可重疊": "Use separate receive and shared folders",
   "已拒絕，請停止接收後重新配對": "Denied. Stop the worker and pair again.",
   "回連主控 IP（直接連線請留空）": "Controller IP for reverse connection (blank for direct)",
   "主控 IP": "Controller IP",
@@ -680,6 +695,6 @@
   "遠端代理預覽": "Remote proxy preview",
   "Overwrite confirmation required. Choose overwrite or a new output folder.": "Overwrite confirmation required. Choose overwrite or a new output folder.",
   "派發前檢查": "Before dispatch",
-  "請先在 Blender 執行 File → External Data → Pack Resources，然後儲存 .blend。\n外部快取、影片等無法內嵌的資源，請放入要傳送的專案資料夾並確認路徑。\nRenderStride 不會自動打包 Blender 資源。已準備好並繼續派發？": "In Blender, use File → External Data → Pack Resources, then save the .blend.\nPlace external caches, videos and other resources that cannot be packed in the project folder and check their paths.\nRenderStride does not pack Blender resources automatically. Ready to continue?",
+  "請先在 Blender 執行 File → External Data → Pack Resources，然後儲存 .blend。\n僅傳送 .blend，快取、影片等外部資源需另行提供給接收端。\nRenderStride 不會自動打包 Blender 資源。已準備好並繼續派發？": "In Blender, use File → External Data → Pack Resources, then save the .blend.\nOnly .blend files are transferred. Make caches, videos and other external resources available on the receiver separately.\nRenderStride does not pack Blender resources automatically. Ready to continue?",
   "等待結束…": "Finishing…"
 }

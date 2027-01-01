@@ -5,8 +5,24 @@ import tkinter as tk
 from tkinter import filedialog
 from ui_text import ttk,tr
 from control_ui import Filters
-from peer import Worker,Client,safe,scan
+from peer import Worker,Client,safe,blend_manifest,check_proxy
 import wifi,json
+
+def receive_folder(data,value):
+    default=(data/'network').resolve()
+    if not value:return default
+    folder=Path(value)
+    if not folder.is_absolute():raise ValueError('Choose an absolute folder')
+    folder=folder.resolve()
+    if folder==default:return default
+    if not folder.is_dir() or folder==folder.parent or folder.is_relative_to(data.resolve()) or data.resolve().is_relative_to(folder):
+        raise ValueError(tr('請選擇獨立的接收資料夾'))
+    return folder
+
+def receiver_status(client):
+    state=client.call('status')
+    if not isinstance(state,dict):raise ValueError('Invalid receiver status')
+    return state
 
 def pairing_details(address, key):
     if key.startswith(('RS1|','RSR|')):
@@ -80,7 +96,7 @@ class Network:
                     if on_error:on_error(result)
                 else:callback(result)
             if self.busy and self.progress:self.message.set(self.progress)
-            if self.client and not self.busy and time.monotonic()-self.last>3:
+            if self.client and not self.busy and not self.app.grab_current() and time.monotonic()-self.last>3:
                 self.refresh()
         finally:
             if not self.app.__dict__.get('_closing'):self.app.after(150,self.poll)
@@ -98,8 +114,7 @@ class Network:
                 if preview:
                     key,encoded=preview
                     try:
-                        raw=base64.b64decode(encoded,validate=True)
-                        if len(raw)>144*88*3+256:raise ValueError('Oversized preview')
+                        raw=check_proxy(encoded,144,88)
                         image=tk.PhotoImage(master=self.app,data=raw,format='ppm')
                         self.app.__dict__.setdefault('remote_images',{})['remote:'+address+':'+key]=image
                     except Exception:pass
@@ -111,7 +126,7 @@ class Network:
                 def fetch(address=address,client=client):
                     preview=None
                     try:
-                        state=client.call('status')
+                        state=receiver_status(client)
                         if state.get('control') and state.get('active'):
                             try:
                                 encoded=client.call('control',action='preview',id=state['active'])
@@ -333,6 +348,7 @@ class Network:
             self.bind.configure(state='normal')
             self.port_entry.configure(state='normal')
             self.callback_entry.configure(state='normal')
+            for widget in self.storage_controls:widget.configure(state='normal')
             self.allow_box.configure(state='normal')
             self.listen_button.configure(text='開始接收')
             self.message.set('OFF')
@@ -340,10 +356,13 @@ class Network:
         try:
             from render_queue import DATA
             self.app_data=DATA.resolve()
+            cache=receive_folder(DATA,self.storage.get().strip())
             shared=self.shared.get().strip()
             if shared and not Path(shared).is_dir():raise ValueError('Invalid shared folder')
             if shared and (self.app_data.is_relative_to(Path(shared).resolve()) or Path(shared).resolve().is_relative_to(self.app_data)):
                 raise ValueError('Choose a dedicated project folder')
+            if shared and (cache.is_relative_to(Path(shared).resolve()) or Path(shared).resolve().is_relative_to(cache)):
+                raise ValueError(tr('接收位置與共用目錄不可重疊'))
             if not self.app.ui_message('askyesno','網路協作','只將密鑰交給可信任的使用者。對方可傳送專案並查看網路任務。開放控制後，對方可啟動佇列、操作網路任務及下載輸出。',parent=self.win):return
             session=secrets.token_hex(12)
             self.control=self.allow.get()
@@ -354,11 +373,12 @@ class Network:
             target=self.callback_ip.get().strip()
             if target and not wifi.local(target):raise ValueError('Enter the controller private IPv4 address')
             reverse=(target,int(self.port.get())) if target else None
-            self.server=Worker((ip,int(self.port.get())),DATA/'network',shared,lambda d:self.submit(session,d),approve=lambda addr:self.submit(session,(addr,)),reverse=reverse)
+            self.server=Worker((ip,int(self.port.get())),cache,shared,lambda d:self.submit(session,d),approve=lambda addr:self.submit(session,(addr,)),reverse=reverse)
             self.session=session
             mode='RSR' if reverse else 'RS1'
             self.invite.set(f'{mode}|{ip}:{self.server.server_port}|{self.server.invite}')
             self.callback_entry.configure(state='disabled')
+            for widget in self.storage_controls:widget.configure(state='disabled')
             self.server.public_name=self.alias.get()
             self.bind.configure(state='disabled')
             self.port_entry.configure(state='disabled')
@@ -366,6 +386,8 @@ class Network:
             self.listen_button.configure(text='停止接收')
             self.message.set('ON  '+self.bind.get()+':'+self.port.get()+('  + Control' if self.control else '  Receive only'))
             if reverse:self.message.set(tr('等待主控方')+' '+target+':'+self.port.get())
+            self.storage.set(str(cache))
+            (DATA/'receive-folder.txt').write_text(str(cache),encoding='utf8')
         except ImportError:self.message.set('python -m pip install cryptography')
         except Exception as exc:self.message.set(str(exc))
 
@@ -411,11 +433,10 @@ class Network:
         if self.server:self.server.public_name=name
         (DATA/'device-name.txt').write_text(name,encoding='utf8')
 
-    def connect(self,reverse=False):
+    def connect(self):
         if self.busy:return
         try:
-            if reverse!=self.key.get().strip().startswith('RSR|'):
-                raise ValueError(tr('請按等待回連') if not reverse else tr('請先貼上回連配對資訊'))
+            reverse=self.key.get().strip().startswith('RSR|')
             address,key=pairing_details(self.address.get().strip(),self.key.get().strip())
             self.address.set(address)
             c=Client(address,key)
@@ -433,7 +454,7 @@ class Network:
                 c.close()
                 if reverse and isinstance(exc,TimeoutError):
                     self.message.set(tr('回連逾時，請確認主控 IP、連接埠及私人網路防火牆'))
-            self.work(lambda:c.call('status'),paired,failed)
+            self.work(lambda:receiver_status(c),paired,failed)
             if reverse:self.message.set(tr('等待回連')+' '+ip+':'+address.split(':')[1])
         except Exception as exc:self.message.set(str(exc))
 
@@ -468,8 +489,7 @@ class Network:
         self.last=time.monotonic()
         c=self.client
         def fetch():
-            state=c.call('status')
-            return state
+            return receiver_status(c)
         def status_done(state):
             if self.client is c:self.display(state)
         def failed(exc):
@@ -530,17 +550,74 @@ class Network:
         path=filedialog.asksaveasfilename(parent=self.win,defaultextension='.json')
         if path:save_json(Path(path),task_file_payload(rows))
 
-    def send(self,copy_files,split=False):
+    def peer_label(self,client):
+        state=self.monitor_states.get(client.address,{}).get('state',{})
+        return f"{state.get('machine','')}  ·  {client.address}"
+
+    def choose_dispatch(self,selected=None):
+        from folder_import import FolderPicker
         a=self.app
-        if self.busy or not self.client:return
+        peers=[c for addr,c in self.clients.items()
+               if addr in self.monitor_states and not self.monitor_states[addr].get('offline')]
+        if not peers:
+            self.open_settings()
+            return
+        w=a.themed_dialog()
+        w.title('派發至遠端電腦…')
+        w.transient(self.win)
+        ttk.Label(w,text='接收電腦').pack(anchor='w',padx=18,pady=(16,4))
+        target=ttk.Combobox(w,values=[self.peer_label(c) for c in peers],state='readonly',width=48)
+        target.current(peers.index(self.client) if self.client in peers else 0)
+        target.pack(fill='x',padx=18,pady=(0,12))
+        jobs=copy.deepcopy(selected if selected is not None else a.selected_tasks())
+        def choose(mode):
+            client=peers[target.current()]
+            w.destroy()
+            if mode=='tasks':
+                batch=jobs
+            else:
+                if mode=='folder':
+                    path=filedialog.askdirectory(parent=self.win,mustexist=True)
+                else:
+                    path=filedialog.askopenfilename(parent=self.win,filetypes=[('Blender','*.blend')])
+                if not path:return
+                picker=FolderPicker(a,[path],remote=True)
+                picker.win.transient(self.win)
+                picker.show()
+                batch=picker.remote_jobs
+            if batch:self.send(True,jobs=batch,client=client)
+        if jobs and not any(t.get('peer_job') for t in jobs):
+            ttk.Button(w,text=tr('派發所選任務')+f' ({len(jobs)})',command=lambda:choose('tasks'),style='Primary.TButton').pack(fill='x',padx=18,pady=5)
+        if selected is None:
+            for mode,title in [('file','選擇單一 .blend'),('folder','選擇資料夾…')]:
+                ttk.Button(w,text=title,command=lambda m=mode:choose(m)).pack(fill='x',padx=18,pady=5)
+        ttk.Button(w,text='取消',command=w.destroy).pack(anchor='e',padx=18,pady=12)
+        a.show_centered(w,self.win)
+        w.grab_set()
+
+    def send(self,copy_files,split=False,*,jobs=None,client=None):
+        a=self.app
+        client=client or self.client
+        if not client:return
+        if self.busy:
+            a.ui_message('showinfo','傳送專案','網路忙碌中，請稍後再試。',parent=self.win)
+            return
         source=a.selected()
-        task=copy.deepcopy(source)
-        if not task:
+        tasks=copy.deepcopy(jobs if jobs is not None else [source] if source else [])
+        if not tasks or any(t.get('peer_job') for t in tasks):
             self.message.set(tr('請先選擇任務'))
             return
+        task=tasks[0]
         if not a.ui_message('askyesno','派發前檢查',
-                '請先在 Blender 執行 File → External Data → Pack Resources，然後儲存 .blend。\n外部快取、影片等無法內嵌的資源，請放入要傳送的專案資料夾並確認路徑。\nRenderStride 不會自動打包 Blender 資源。已準備好並繼續派發？',parent=self.win):
+                '請先在 Blender 執行 File → External Data → Pack Resources，然後儲存 .blend。\n僅傳送 .blend，快取、影片等外部資源需另行提供給接收端。\nRenderStride 不會自動打包 Blender 資源。已準備好並繼續派發？',parent=self.win):
             return
+        def progress(value):self.progress=value
+        if not copy_files:
+            root=filedialog.askdirectory(parent=self.win,initialdir=str(Path(task['blend']).parent),title=tr('選擇專案根目錄'))
+            if root and self.clients.get(client.address) is client:
+                self.work(lambda:client.send(task,root,False,secrets.token_hex(16),progress),lambda _:self.refresh())
+            return
+        root=Path(task['blend']).parent
         peers=list(self.clients.values())
         def ready():
             return (not a.current and not a.armed and source in a.tasks and source==task
@@ -554,17 +631,22 @@ class Network:
             except ValueError as exc:
                 self.message.set(str(exc))
                 return
-        root=filedialog.askdirectory(parent=self.win,initialdir=str(Path(task['blend']).parent),title=tr('選擇專案根目錄'))
-        if not root:return
-        from render_queue import DATA
-        if copy_files and (DATA.resolve().is_relative_to(Path(root).resolve()) or Path(root).resolve().is_relative_to(DATA.resolve()) or Path(root).resolve().parent==Path(root).resolve()):
-            self.message.set('Choose a dedicated project folder')
-            return
-        client=self.client
-        job=secrets.token_hex(16)
-        def transfer(manifest=None):
-            if client is self.client:
-                self.work(lambda:client.send(task,root,copy_files,job,lambda p:setattr(self,'progress',p),manifest),lambda _:self.refresh())
+        def transfer(manifests):
+            if self.clients.get(client.address) is not client or self.monitor_states.get(client.address,{}).get('offline'):
+                a.ui_message('showerror','傳送專案','接收端已離線，請重新連線。',parent=self.win)
+                return
+            def run():
+                for index,(row,manifest) in enumerate(zip(tasks,manifests)):
+                    try:
+                        client.send(row,Path(row['blend']).parent,True,secrets.token_hex(16),progress,manifest)
+                    except Exception as exc:
+                        raise ValueError(f"{index}/{len(tasks)}  ·  {row['name']}  ·  {exc}") from exc
+            def done(_):
+                self.activate(client)
+                a.ui_message('showinfo','傳送專案',tr('已派發任務')+f'  {len(tasks)}\n'+self.peer_label(client),parent=self.win)
+            self.work(run,done,failed)
+        def failed(exc):
+            a.ui_message('showerror','傳送專案',str(exc),parent=self.win)
         def distribute(manifest):
             from render_queue import tasks_from_payload,task_file_payload
             if not ready() or peers!=list(self.clients.values()) or self.busy:
@@ -592,27 +674,40 @@ class Network:
                     report.append(f"{peer.address}   {part['start']}–{part['end']}   {result}")
                 return '\n'.join(report)
             self.work(dispatch,lambda report:a.ui_message('showinfo','分配影格',report,parent=self.win))
-        def review(manifest):
+        def review(manifests):
             if split:
                 names=[tr('本機分段')]+[peer.address for peer in peers]
                 plan='\n'.join(f'{name}   {i}–{j}' for name,(i,j) in zip(names,ranges))
-            else:plan=client.address
+            else:plan=self.peer_label(client)
             w=a.themed_dialog()
             w.title('傳送專案')
             w.transient(self.win)
-            ttk.Label(w,text=tr('確認傳送清單')+f'    {len(manifest)}     {sum(v[1] for v in manifest.values())/1048576:.2f} MB').pack(anchor='w',padx=18,pady=12)
-            ttk.Label(w,text='已排除隱藏檔及常見金鑰。請檢查清單，勿傳送私人資料。').pack(padx=18)
+            size=sum(v[1] for m in manifests for v in m.values())
+            ttk.Label(w,text=tr('確認傳送清單')+f'    {len(tasks)}     {size/1048576:.2f} MB').pack(anchor='w',padx=18,pady=12)
+            ttk.Label(w,text='僅傳送 .blend，不包含外部素材及渲染結果。').pack(padx=18)
             if split:plan+='\n'+tr('原任務將略過，請分別啟動各台佇列。')
             ttk.Label(w,text=plan,localize=False).pack(anchor='w',padx=18,pady=6)
             box=tk.Listbox(w,width=83,height=16,relief='flat',bg=a.dashboard.base,fg=a.dashboard.text)
             box.pack(fill='both',expand=True,padx=16,pady=10)
-            for name in sorted(manifest):box.insert('end',name)
-            ttk.Button(w,text='確認傳送',command=lambda:(w.destroy(),distribute(manifest) if split else transfer(manifest)),style='Primary.TButton').pack(side='right',padx=12,pady=10)
+            for row in tasks:
+                path=Path(row['blend'])
+                box.insert('end',f"{path.name}    {row['start']}–{row['end']}    {path.parent}")
+            scroll=ttk.Scrollbar(w,orient='horizontal',command=box.xview)
+            scroll.pack(fill='x',padx=16)
+            box.configure(xscrollcommand=scroll.set)
+            ttk.Button(w,text='確認傳送',command=lambda:(w.destroy(),distribute(manifests[0]) if split else transfer(manifests)),style='Primary.TButton').pack(side='right',padx=12,pady=10)
             ttk.Button(w,text='取消',command=w.destroy).pack(side='right')
             a.show_centered(w,self.win)
             w.grab_set()
-        if copy_files:self.work(lambda:scan(Path(root),True),review)
-        else:transfer()
+        def prepare():
+            from render_queue import DATA
+            manifests=[]
+            for row in tasks:
+                path=Path(row['blend'])
+                if path.resolve().is_relative_to((DATA/'network').resolve()):raise ValueError('Private application data')
+                manifests.append(blend_manifest(path))
+            return manifests
+        self.work(prepare,review,failed)
 
     def action(self,op):
         if self.busy or not self.client:return
@@ -631,9 +726,9 @@ class Network:
             self.editor(row,args)
             return
         if op=='copy':
-            draft=dict(row)
-            for k in ('blend','output'):
-                if not Path(draft[k]).exists():draft[k]=''
+            # Remote paths are display-only. Never probe a peer-supplied UNC path.
+            draft={k:row[k] for k in ('name','start','end','use_octane')}
+            draft.update(blend='',output='')
             self.app.dialog(initial=draft)
             return
         if op=='log':
@@ -778,14 +873,21 @@ class Network:
         self.callback_ip=field(f,'回連主控 IP（直接連線請留空）','',16)
         self.callback_entry=f.winfo_children()[-1]
         f=line(receiver)
-        self.shared=field(f,'共用專案根目錄','',54)
-        button(f,'選擇…',lambda:self.shared.set(filedialog.askdirectory(parent=w) or self.shared.get()))
+        saved=DATA/'receive-folder.txt'
+        self.storage=field(f,'接收儲存位置',saved.read_text(encoding='utf8') if saved.is_file() else str(DATA/'network'),48)
+        self.storage_controls=[f.winfo_children()[-1]]
+        self.storage_controls.append(button(f,'選擇…',lambda:self.storage.set(filedialog.askdirectory(parent=panel) or self.storage.get())))
+        self.storage_controls.append(button(f,'預設',lambda:self.storage.set(str(DATA/'network'))))
+        f=line(receiver)
+        self.shared=field(f,'共用目錄（僅共用路徑指派）','',38)
+        self.storage_controls.append(f.winfo_children()[-1])
+        self.storage_controls.append(button(f,'選擇…',lambda:self.shared.set(filedialog.askdirectory(parent=panel) or self.shared.get())))
         controller=section('A   主控方｜分派任務','貼上接收方的配對資訊，按下連線。每台接收方各配對一次。')
         f=line(controller)
         self.key=tk.StringVar(w)
         ttk.Label(f,text='配對資訊').pack(side='left')
         ttk.Entry(f,textvariable=self.key,show='*',width=46).pack(side='left')
-        button(f,'連線至接收方',self.connect)
+        button(f,'連線',self.connect)
         button(f,'中斷連線',self.disconnect)
         f=line(controller)
         self.address=field(f,'手動 IP:Port（僅舊版密鑰需要）','',24)
@@ -794,7 +896,7 @@ class Network:
         self.controller_ip=ttk.Combobox(f,values=ips,state='readonly',width=16)
         self.controller_ip.current(0)
         self.controller_ip.pack(side='left')
-        button(f,'等待回連',lambda:self.connect(True))
+        ttk.Label(f,text='回連時選擇主控 IP，再按連線。').pack(side='left',padx=6)
         ttk.Label(panel,textvariable=self.message,wraplength=720).pack(padx=12,pady=12)
         from smooth_table import SmoothTaskTable
         self.cards=tk.Canvas(w,height=78,highlightthickness=0,cursor='hand2')
@@ -813,7 +915,7 @@ class Network:
         self.machine.apply_theme(**self.app.tree.colors)
         self.machine.palette=self.app.dashboard.colors,self.app.dashboard.tints
         f=line(w)
-        button(f,'傳送專案',lambda:self.send(True))
+        button(f,'傳送專案',self.choose_dispatch)
         button(f,'共用路徑指派',lambda:self.send(False))
         self.schedule=field(f,'開始時間','',18)
         for label,op in [('開始佇列','start'),('暫停目前任務','pause'),('完成本項後暫停','after')]:

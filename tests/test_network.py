@@ -38,16 +38,36 @@ class Transfer(Base):
         self.c.pin,self.c.token=self.worker.invite.split('.')
         with self.assertRaises(PermissionError):self.c.call('status')
     def test_transfer(self):
-        asset=self.src/'map.png'
+        asset=Path(self.row['blend'])
+        for name in ('map.png','backup.blend1','unselected.blend','script.py'):
+            (self.src/name).write_bytes(b'private')
         asset.write_bytes(os.urandom(CHUNK+13))
         key=digest(asset)
         self.c.call('write',asset.read_bytes()[:7],hash=key,size=asset.stat().st_size,offset=0)
         self.assertEqual(self.c.call('offset',hash=key,size=asset.stat().st_size),7)
         self.c.send(self.row,self.src,True,self.row['id'],lambda p:None)
         target=Path(self.rows[0]['blend'])
-        self.assertEqual(digest(target.parent/'map.png'),key)
+        self.assertEqual(digest(target),key)
+        self.assertEqual(list(target.parent.iterdir()),[target])
         asset.write_bytes(b'changed')
-        self.assertEqual(digest(target.parent/'map.png'),key)
+        self.assertEqual(digest(target),key)
+    def test_controller_rejects_untrusted_results(self):
+        for name in ('../frame.png','autostart.cmd','shortcut.lnk','x.dll','frame.png:extra.png'):
+            with self.subTest(name=name):
+                self.c.call=Mock(return_value={name:['0'*64,1,0]})
+                with self.assertRaises(ValueError):self.c.download('a'*32,self.root)
+                self.c.call.assert_called_once()
+        self.assertFalse((self.root/'frame.png').exists())
+
+    def test_modified_file_not_sent(self):
+        from peer import blend_manifest
+        path=Path(self.row['blend'])
+        confirmed=blend_manifest(path)
+        path.write_bytes(b'changed')
+        self.c.call=Mock()
+        with self.assertRaises(ValueError):
+            self.c.send(self.row,self.src,True,self.row['id'],lambda _:None,confirmed)
+        self.c.call.assert_not_called()
     def test_denied(self):
         for key in ['../a','C:/test','a:/b','a/../../b','/outside','a\\b','NUL.txt']:
             with self.assertRaises(ValueError):safe(self.root,key)
