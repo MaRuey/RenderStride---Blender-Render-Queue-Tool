@@ -1,5 +1,6 @@
 """Opt-in direct worker. TLS certificate pin and a per-session invitation."""
 import base64, hashlib, http.client, http.server, json, os, re, secrets, shutil, socket, ssl, threading
+import select, time
 from pathlib import Path, PureWindowsPath
 from datetime import datetime, timezone, timedelta
 from tempfile import TemporaryDirectory
@@ -67,7 +68,7 @@ def certificate():
     return ctx,cert.fingerprint(hashes.SHA256()).hex()
 
 class Worker(http.server.ThreadingHTTPServer):
-    def __init__(self, address, cache, shared, submit, *, approve=None):
+    def __init__(self, address, cache, shared, submit, *, approve=None, reverse=None):
         if address[0]!='127.0.0.1' and approve is None:
             raise PermissionError('Device approval required')
         self.approve = approve
@@ -88,8 +89,35 @@ class Worker(http.server.ThreadingHTTPServer):
         self.ctx,pin=certificate()
         self.token=secrets.token_urlsafe(32)
         self.invite=pin+'.'+self.token
-        super().__init__(address,Handler)
-        threading.Thread(target=self.serve_forever,daemon=True).start()
+        self.reverse=reverse
+        super().__init__(address,Handler,bind_and_activate=not reverse)
+        if reverse:
+            self.server_port=address[1]
+            for _ in range(3):
+                threading.Thread(target=self.connect_back,daemon=True).start()
+        else:
+            threading.Thread(target=self.serve_forever,daemon=True).start()
+
+    def connect_back(self):
+        # Each HTTP request uses a fresh socket. Keep spare connections for polling.
+        while not self.closed and self.invite_valid():
+            try:
+                with socket.create_connection(self.reverse,4,source_address=(self.server_address[0],0)) as sock:
+                    while not self.closed:
+                        if not self.invite_valid():return
+                        if select.select([sock],[],[],0.5)[0]:
+                            if not sock.recv(1,socket.MSG_PEEK):
+                                if self.bound_peer:return
+                                break
+                            self.finish_request(sock,self.reverse)
+                            break
+                    if self.bound_peer and sock.fileno()==-1:continue
+            except OSError:
+                if self.bound_peer:return
+            time.sleep(1)
+
+    def invite_valid(self):
+        return self.bound_peer is not None or (self.invite and time.monotonic()<self.pair_expiry)
 
     def process_request(self,request,address):
         from wifi import local
@@ -112,7 +140,7 @@ class Worker(http.server.ThreadingHTTPServer):
     def close(self):
         self.closed=True
         self.token=secrets.token_urlsafe(32)
-        self.shutdown()
+        if not self.reverse:self.shutdown()
         self.server_close()
 
     def authorize(self, token, ip, client_id):
@@ -255,6 +283,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 class Client:
+    listener=None
+
+    def wait_for_worker(self,ip,port):
+        self.listener=socket.create_server((ip,port),backlog=6)
+        self.listener.settimeout(20)
+
+    def close(self):
+        if self.listener:self.listener.close()
+
     def __init__(self,address,invite):
         self.device=secrets.token_hex(24)
         self.address=address
@@ -265,7 +302,14 @@ class Client:
         ctx.verify_mode=ssl.CERT_NONE
         conn=http.client.HTTPSConnection(self.address,timeout=6,context=ctx)
         try:
-            conn.connect()
+            if self.listener:
+                from wifi import local
+                raw,(ip,_)=self.listener.accept()
+                with raw:
+                    if not (local(ip) or ip=='127.0.0.1'):raise PermissionError('Private network only')
+                    raw.settimeout(6)
+                    conn.sock=ctx.wrap_socket(raw)
+            else:conn.connect()
             if not secrets.compare_digest(hashlib.sha256(conn.sock.getpeercert(True)).hexdigest(),self.pin):
                 raise ValueError('Worker certificate mismatch')
             conn.sock.settimeout(15 if op=='control' and kw.get('action') in ('preview','sequence','frame_preview') else 40 if op=='status' else 600)

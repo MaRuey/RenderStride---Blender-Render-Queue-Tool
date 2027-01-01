@@ -2,7 +2,7 @@
 
 > **Before dispatch:** In Blender use **File → External Data → Pack Resources**, then save the `.blend`. Collect external caches, videos and resources that cannot be packed inside the selected project folder. RenderStride transfers files; it does not pack Blender resources automatically.
 
-[繁體中文](WIFI.zh-TW.md) · [Installation](README.md#quick-start) · Network 1.6.0
+[繁體中文](WIFI.zh-TW.md) · [Installation](README.md#quick-start) · Network 1.7.0
 
 ## Drag & Drop
 
@@ -21,6 +21,14 @@ For multiple jobs, drop a folder into **Waiting**, select the projects and click
 **A is the computer you control. B is the computer that will help render. Start on B.** Use the same version on a trusted local network. Test a local render on each computer first. B needs `cryptography`.
 
 On both computers, open **Network → Connection settings** in the upper right. Use only the section for your role.
+
+### Reverse connection
+
+If only B can reach A, use 1.7.0 on both computers. On B select B’s local IP, enter A’s private IPv4 in Controller IP for reverse connection, start the worker and copy pairing info. On A paste it, select that same Controller IP and click Wait for worker. Approve on B. Use a distinct port per reverse worker. Stop B before disconnecting A.
+
+Allow inbound TCP on A’s private network for the chosen port (default 47921). This requires a reachable route from B to A. Do not forward the port to the internet.
+
+### Direct connection (leave reverse IP blank)
 
 | Step | Computer | Action |
 | --- | --- | --- |

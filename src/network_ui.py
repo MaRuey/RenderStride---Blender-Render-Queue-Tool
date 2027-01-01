@@ -9,7 +9,7 @@ from peer import Worker,Client,safe,scan
 import wifi,json
 
 def pairing_details(address, key):
-    if key.startswith('RS1|'):
+    if key.startswith(('RS1|','RSR|')):
         _,address,key=key.split('|',2)
     ip,_,port=address.partition(':')
     if not (wifi.local(ip) or ip=='127.0.0.1') or not port.isdecimal() or not 1024<=int(port)<=65535:
@@ -64,6 +64,8 @@ class Network:
                         self.invite.set('')
                         scope=tr('控制與下載') if self.control else tr('僅傳送')
                         ok=self.app.ui_message('askyesno','核准裝置',f"{data[0]}  ·  {scope}\n"+tr('只允許你認識的電腦。是否配對？'),parent=self.app)
+                        if self.server and self.server.reverse:
+                            self.message.set(('ON  '+data[0]+'  '+scope) if ok else tr('已拒絕，請停止接收後重新配對'))
                         self.audit('approved' if ok else 'denied',data[0])
                         out.put(ok)
                     else:
@@ -330,6 +332,7 @@ class Network:
             self.invite.set('')
             self.bind.configure(state='normal')
             self.port_entry.configure(state='normal')
+            self.callback_entry.configure(state='normal')
             self.allow_box.configure(state='normal')
             self.listen_button.configure(text='開始接收')
             self.message.set('OFF')
@@ -348,15 +351,21 @@ class Network:
             if not (wifi.local(ip) or ip=='127.0.0.1'):raise ValueError('Choose a private IPv4 address')
             if not 1024<=int(self.port.get())<=65535:raise ValueError('Port 1024–65535')
             self.save_alias()
-            self.server=Worker((ip,int(self.port.get())),DATA/'network',shared,lambda d:self.submit(session,d),approve=lambda addr:self.submit(session,(addr,)))
+            target=self.callback_ip.get().strip()
+            if target and not wifi.local(target):raise ValueError('Enter the controller private IPv4 address')
+            reverse=(target,int(self.port.get())) if target else None
+            self.server=Worker((ip,int(self.port.get())),DATA/'network',shared,lambda d:self.submit(session,d),approve=lambda addr:self.submit(session,(addr,)),reverse=reverse)
             self.session=session
-            self.invite.set(f'RS1|{ip}:{self.server.server_port}|{self.server.invite}')
+            mode='RSR' if reverse else 'RS1'
+            self.invite.set(f'{mode}|{ip}:{self.server.server_port}|{self.server.invite}')
+            self.callback_entry.configure(state='disabled')
             self.server.public_name=self.alias.get()
             self.bind.configure(state='disabled')
             self.port_entry.configure(state='disabled')
             self.allow_box.configure(state='disabled')
             self.listen_button.configure(text='停止接收')
             self.message.set('ON  '+self.bind.get()+':'+self.port.get()+('  + Control' if self.control else '  Receive only'))
+            if reverse:self.message.set(tr('等待主控方')+' '+target+':'+self.port.get())
         except ImportError:self.message.set('python -m pip install cryptography')
         except Exception as exc:self.message.set(str(exc))
 
@@ -402,19 +411,30 @@ class Network:
         if self.server:self.server.public_name=name
         (DATA/'device-name.txt').write_text(name,encoding='utf8')
 
-    def connect(self):
+    def connect(self,reverse=False):
         if self.busy:return
         try:
+            if reverse!=self.key.get().strip().startswith('RSR|'):
+                raise ValueError(tr('請按等待回連') if not reverse else tr('請先貼上回連配對資訊'))
             address,key=pairing_details(self.address.get().strip(),self.key.get().strip())
             self.address.set(address)
             c=Client(address,key)
-            if any(x.pin==c.pin for x in self.clients.values()):
+            if address in self.clients or any(x.pin==c.pin for x in self.clients.values()):
                 raise ValueError('Already connected')
+            if reverse:
+                ip=self.controller_ip.get()
+                if not wifi.local(ip):raise ValueError('Choose a private IPv4 address')
+                c.wait_for_worker(ip,int(address.split(':')[1]))
             def paired(state):
                 self.clients[c.address]=c
                 self.key.set('')
                 self.activate(c,state)
-            self.work(lambda:c.call('status'),paired)
+            def failed(exc):
+                c.close()
+                if reverse and isinstance(exc,TimeoutError):
+                    self.message.set(tr('回連逾時，請確認主控 IP、連接埠及私人網路防火牆'))
+            self.work(lambda:c.call('status'),paired,failed)
+            if reverse:self.message.set(tr('等待回連')+' '+ip+':'+address.split(':')[1])
         except Exception as exc:self.message.set(str(exc))
 
     def activate(self,c,state=None):
@@ -438,6 +458,7 @@ class Network:
     def disconnect(self):
         if self.busy or not self.client:return
         address=self.client.address
+        self.client.close()
         self.clients.pop(address,None)
         self.monitor_states.pop(address,None)
         self.activate(next(iter(self.clients.values()),None))
@@ -754,6 +775,9 @@ class Network:
             w.after(60000,clear_secret)
         button(f,'複製配對資訊',copy_key)
         f=line(receiver)
+        self.callback_ip=field(f,'回連主控 IP（直接連線請留空）','',16)
+        self.callback_entry=f.winfo_children()[-1]
+        f=line(receiver)
         self.shared=field(f,'共用專案根目錄','',54)
         button(f,'選擇…',lambda:self.shared.set(filedialog.askdirectory(parent=w) or self.shared.get()))
         controller=section('A   主控方｜分派任務','貼上接收方的配對資訊，按下連線。每台接收方各配對一次。')
@@ -765,6 +789,12 @@ class Network:
         button(f,'中斷連線',self.disconnect)
         f=line(controller)
         self.address=field(f,'手動 IP:Port（僅舊版密鑰需要）','',24)
+        f=line(controller)
+        ttk.Label(f,text='主控 IP').pack(side='left')
+        self.controller_ip=ttk.Combobox(f,values=ips,state='readonly',width=16)
+        self.controller_ip.current(0)
+        self.controller_ip.pack(side='left')
+        button(f,'等待回連',lambda:self.connect(True))
         ttk.Label(panel,textvariable=self.message,wraplength=720).pack(padx=12,pady=12)
         from smooth_table import SmoothTaskTable
         self.cards=tk.Canvas(w,height=78,highlightthickness=0,cursor='hand2')

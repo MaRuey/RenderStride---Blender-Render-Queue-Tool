@@ -1,4 +1,12 @@
 {
+  "已拒絕，請停止接收後重新配對": "Denied. Stop the worker and pair again.",
+  "回連主控 IP（直接連線請留空）": "Controller IP for reverse connection (blank for direct)",
+  "主控 IP": "Controller IP",
+  "等待主控方": "Waiting for controller",
+  "等待回連": "Wait for worker",
+  "請按等待回連": "Click Wait for worker",
+  "請先貼上回連配對資訊": "Paste reverse pairing info first",
+  "回連逾時，請確認主控 IP、連接埠及私人網路防火牆": "Reverse connection timed out. Check controller IP, port and private network firewall.",
   "渲染前檢查": "Preflight",
   "資料夾底色": "Folder color",
   "檢查未略過的任務。引擎、相機及確切輸出檔名將在渲染前由 Blender 檢查。": "Checks all non-skipped tasks. Blender checks the engine, camera and exact filenames at render time.",

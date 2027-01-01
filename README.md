@@ -11,13 +11,13 @@
 
 [**Quick guide · English**](WIFI.en.md) · [**操作教學 · 繁體中文**](WIFI.zh-TW.md)
 
-**1.6.0** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
+**1.7.0** · Windows x64 · English / 繁體中文 · [繁體中文快速入門](#繁體中文快速入門)
 
 ## Download / 下載
 
 [**Download RenderStride for Windows x64 · 下載 Windows 免安裝版**](https://github.com/MaRuey/RenderStride---Blender-Render-Queue-Tool/releases)
 
-1. Under **Assets**, download `RenderStride-1.6.0-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
+1. Under **Assets**, download `RenderStride-1.7.0-Windows-x64.zip`. 從 **Assets** 下載上述 Windows x64 免安裝版。
 2. Extract the entire ZIP and open `RenderStride.exe`. 完整解壓，保留 `runtime/` 和 `image/`，雙擊 `RenderStride.exe`。
 3. Select `blender.exe` in Settings. Python is included. 請另行安裝 Blender，並在設定中選擇 `blender.exe`，免安裝版已內建 Python。
 
@@ -104,6 +104,12 @@ RenderStride 是 Windows 版 Blender 渲染排程工具。可以在本機排多�
 3. 確認 Blender 路徑，加入專案，選擇新的輸出資料夾，先試算 1–3 幀。
 4. 多機操作請看[區域網路設定與分幀指南](WIFI.zh-TW.md)。目前採平均分幀，各台需分別啟動佇列，輸出也需自行整合。
 
+
+## 1.7.0 updates / 更新
+
+Workers can connect back to the controller across routed private networks. See [reverse pairing](WIFI.en.md).
+
+接收端可以主動連回主控端，支援單向可達的私人網段。請見[回連教學](WIFI.zh-TW.md)。
 
 ## 1.6.0 updates / 更新
 

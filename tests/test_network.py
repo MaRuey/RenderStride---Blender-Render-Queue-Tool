@@ -19,6 +19,24 @@ class Transfer(Base):
     def tearDown(self):
         self.worker.close()
         super().tearDown()
+    def test_reverse_transfer(self):
+        self.worker.close()
+        approved=[]
+        self.c.wait_for_worker('127.0.0.1',0)
+        self.addCleanup(self.c.close)
+        self.worker=Worker(('127.0.0.1',0),self.root/'reverse',None,self.rows.append,
+                           reverse=self.c.listener.getsockname(),approve=lambda ip:approved.append(ip) or True)
+        self.c.pin,self.c.token=self.worker.invite.split('.')
+        self.test_transfer()
+        self.assertEqual(approved,['127.0.0.1'])
+        endpoint=self.c.listener.getsockname()
+        self.c.close()
+        self.worker.close()
+        self.c.wait_for_worker(*endpoint)
+        self.worker=Worker(('127.0.0.1',0),self.root/'again',None,self.rows.append,
+                           reverse=endpoint,approve=lambda ip:False)
+        self.c.pin,self.c.token=self.worker.invite.split('.')
+        with self.assertRaises(PermissionError):self.c.call('status')
     def test_transfer(self):
         asset=self.src/'map.png'
         asset.write_bytes(os.urandom(CHUNK+13))
