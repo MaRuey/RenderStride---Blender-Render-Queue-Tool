@@ -112,13 +112,6 @@ RenderStride 是 Windows 版 Blender 渲染排程工具。可以在本機排多�
 4. 多機請統一使用 1.9.0。開啟「網路協作 → 連線設定」，主控方啟用並分享 IP，接收方申請加入並提供配對碼。主控方輸入後，接收方核對並允許。
 5. 右鍵本機任務 → **派發至遠端電腦…**。詳見[操作指南](WIFI.zh-TW.md)。
 
-
-## Pause and resume / 暫停與續算
-
-**Pause current** stops the background Blender process owned by this task and keeps completed frames. Resume starts a new Blender process and reloads the project; it does not keep the scene in memory. **Pause after** finishes the current whole task before pausing the queue. Blender windows you opened yourself are unaffected.
-
-**暫停目前**會終止該任務的背景 Blender 程序並保留完成影格；續算會啟動新程序、重新載入專案，不是把場景留在記憶體中暫停。**完成後暫停**會先完成目前整個任務，再暫停佇列。你自行開啟的 Blender 視窗不受影響。
-
 ## Windows portable build
 
 [Build a Windows ZIP or create a draft release](scripts/RELEASE.md) with GitHub Actions.
