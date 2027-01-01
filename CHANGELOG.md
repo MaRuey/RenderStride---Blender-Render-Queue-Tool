@@ -1,6 +1,29 @@
-# Historical updates / 歷史更新紀錄
+# Changelog / 更新紀錄
 
-最新版本更新請見 [README](README.md)。舊版紀錄依版本由新到舊排列。
+## 1.9.0
+
+RenderStride now lets multiple receivers join one controller using the same IP and port. This also works across private subnets when receivers can reach the controller, even if the controller cannot connect directly to them.
+
+**Upgrade all computers to 1.9.0 before pairing.** This release removes direct connections from the controller, manual receiver addresses and legacy pairing keys. Network rendering remains experimental.
+
+### Pairing and permissions
+
+1. On the **Controller** tab, click **Start controller** and share the displayed IP.
+2. On each **Receiver** tab, enter that IP, click **Request to join** and share the eight-digit code privately.
+3. On the controller, select the request, enter the code and click **Pair**.
+4. On the receiver, compare both codes. Click **Allow connection** only if they match.
+
+Codes expire after 10 minutes or three incorrect attempts. Each receiver can disconnect independently. Rejoining requires a new code and approval.
+
+Receivers default to receive-only mode. Incoming jobs are skipped until you enable them locally. To let the controller manage jobs, preview frames and download results, enable remote management before joining.
+
+### Dispatch and storage changes since 1.6.0
+
+- Right-click one or more local jobs in **Board** or **Task list** and choose **Dispatch to computer…** to select a receiver. The original jobs stay in the local queue.
+- **Send project** accepts a single file or a folder. Each selected `.blend` becomes a separate job. Rendered frames, backups and external assets are excluded. Use Blender’s **Pack Resources** and save before sending. Supply unpacked assets separately.
+- Set **Receive folder** before joining to choose where projects and results are stored. Changing it leaves existing files in place. Shared-path dispatch is now under **Advanced**.
+
+See the [network quick guide](WIFI.en.md) for frame splitting, output locations and troubleshooting.
 
 ## 1.8.0 updates / 更新
 
